@@ -7,25 +7,6 @@
   const el = {
     netChip: $("netChip"),
     apiChip: $("apiChip"),
-    openSettings: $("openSettings"),
-    settingsModal: $("settingsModal"),
-    closeSettings: $("closeSettings"),
-    settingsForm: $("settingsForm"),
-    settingsStatus: $("settingsStatus"),
-    botToken: $("botToken"),
-    userId: $("userId"),
-    notifyEnabled: $("notifyEnabled"),
-    apiKey: $("apiKey"),
-    scanNetwork: $("scanNetwork"),
-    scanMaxChecks: $("scanMaxChecks"),
-    testTelegram: $("testTelegram"),
-    serverHost: $("serverHost"),
-    serverPort: $("serverPort"),
-    findPort: $("findPort"),
-    checkPort: $("checkPort"),
-    portStatus: $("portStatus"),
-    serverAddress: $("serverAddress"),
-    saveSettings: $("saveSettings"),
     autoStart: $("autoStart"),
     autoPause: $("autoPause"),
     autoResume: $("autoResume"),
@@ -51,6 +32,32 @@
     speedPerMin: $("speedPerMin"),
     speedChart: $("speedChart"),
     chartHint: $("chartHint"),
+    runNetwork: $("runNetwork"),
+    runVersions: $("runVersions"),
+    runLimit: $("runLimit"),
+    settingsForm: $("settingsForm"),
+    botToken: $("botToken"),
+    userId: $("userId"),
+    notifyEnabled: $("notifyEnabled"),
+    tgSendSeed: $("tgSendSeed"),
+    tgSendAddresses: $("tgSendAddresses"),
+    tgSendBalance: $("tgSendBalance"),
+    testTelegram: $("testTelegram"),
+    tgStatus: $("tgStatus"),
+    verV3R2: $("verV3R2"),
+    verV4R2: $("verV4R2"),
+    verV5R1: $("verV5R1"),
+    scanNetwork: $("scanNetwork"),
+    scanMaxChecks: $("scanMaxChecks"),
+    apiKey: $("apiKey"),
+    serverHost: $("serverHost"),
+    serverPort: $("serverPort"),
+    findPort: $("findPort"),
+    checkPort: $("checkPort"),
+    portStatus: $("portStatus"),
+    serverAddress: $("serverAddress"),
+    saveSettings: $("saveSettings"),
+    settingsStatus: $("settingsStatus"),
   };
 
   const state = {
@@ -58,6 +65,7 @@
     paused: false,
     network: "mainnet",
     maxChecks: "0",
+    versions: ["V3R2", "V4R2", "V5R1"],
     es: null,
     reconnect: 0,
     lastChecked: 0,
@@ -67,6 +75,7 @@
     maxHistory: 60,
     seed: "",
     foundLocal: 0,
+    tab: "scan",
   };
 
   const fmt = (n) => Number(n || 0).toLocaleString("ru-RU");
@@ -81,6 +90,26 @@
     return `${sec}с`;
   }
 
+  /* ---------------- tabs ---------------- */
+  function switchTab(tab) {
+    state.tab = tab;
+    document.querySelectorAll(".tab").forEach((button) => {
+      const active = button.dataset.tab === tab;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.classList.toggle("is-active", panel.id === "panel-" + tab);
+    });
+    if (tab === "scan") {
+      requestAnimationFrame(drawChart);
+    }
+  }
+
+  document.querySelectorAll(".tab").forEach((button) => {
+    button.addEventListener("click", () => switchTab(button.dataset.tab));
+  });
+
   /* ---------------- status + controls ---------------- */
   function showStatus(msg, kind) {
     el.autoStatus.textContent = msg;
@@ -91,27 +120,9 @@
     el.autoStatus.hidden = true;
   }
 
-  const STATE_LABEL = {
-    running: "Работает",
-    paused: "Пауза",
-    idle: "Ожидание",
-    stopped: "Остановлено",
-    error: "Ошибка",
-  };
-  const STATE_CLASS = {
-    running: "state-run",
-    paused: "state-pause",
-    idle: "state-idle",
-    stopped: "state-idle",
-    error: "state-err",
-  };
-  const LIVE_LABEL = {
-    running: "идёт сканирование",
-    paused: "приостановлено",
-    idle: "готова к запуску",
-    stopped: "остановлено",
-    error: "ошибка",
-  };
+  const STATE_LABEL = { running: "Работает", paused: "Пауза", idle: "Ожидание", stopped: "Остановлено", error: "Ошибка" };
+  const STATE_CLASS = { running: "state-run", paused: "state-pause", idle: "state-idle", stopped: "state-idle", error: "state-err" };
+  const LIVE_LABEL = { running: "идёт сканирование", paused: "приостановлено", idle: "готова к запуску", stopped: "остановлено", error: "ошибка" };
 
   function setControls(mode) {
     const active = mode === "running" || mode === "paused";
@@ -203,9 +214,7 @@
     state.history.push(safe);
     if (state.history.length > state.maxHistory) state.history.shift();
     el.chartHint.textContent =
-      state.history.length > 1
-        ? "последние " + state.history.length + " замеров"
-        : "График заполняется после запуска";
+      state.history.length > 1 ? "последние " + state.history.length + " замеров" : "График заполняется после запуска";
     drawChart();
   }
 
@@ -294,7 +303,6 @@
     block.append(grid);
 
     el.autoFoundList.insertBefore(block, el.autoFoundList.firstChild);
-
     const blocks = el.autoFoundList.querySelectorAll(".found-block");
     if (blocks.length > 50) blocks[blocks.length - 1].remove();
 
@@ -326,7 +334,9 @@
       "/api/auto/start?network=" +
       encodeURIComponent(state.network) +
       "&max_checks=" +
-      encodeURIComponent(state.maxChecks);
+      encodeURIComponent(state.maxChecks) +
+      "&versions=" +
+      encodeURIComponent(state.versions.join(","));
     const es = new EventSource(url);
     state.es = es;
     es.onmessage = onEvent;
@@ -350,47 +360,36 @@
           el.apiChip.textContent = data.apiKey ? "API: ключ" : "API: без ключа";
         }
         break;
-
       case "result":
         state.seed = data.mnemonic || "";
         el.autoCurrentSeedText.textContent = state.seed || "—";
         if (data.hasBalance) addFound(data);
         break;
-
       case "progress":
         onProgress(data);
         break;
-
       case "rate_limited":
         showStatus("Лимит запросов: пауза " + (data.backoffMs || "?") + " мс");
         break;
-
       case "stopped": {
         state.running = false;
         state.paused = false;
         closeStream();
         setControls("stopped");
         el.autoCurrentSeedText.textContent = "Остановлено";
-        const reason =
-          data.reason === "range_exhausted" ? "Диапазон исчерпан" : "Сканер остановлен";
-        showStatus(
-          reason + ". Проверено " + fmt(data.checked) + ", найдено " + fmt(data.found) + ".",
-          "ok"
-        );
+        const reason = data.reason === "range_exhausted" ? "Диапазон исчерпан" : "Сканер остановлен";
+        showStatus(reason + ". Проверено " + fmt(data.checked) + ", найдено " + fmt(data.found) + ".", "ok");
         break;
       }
-
       case "reconnecting":
         showStatus("Переподключение (" + data.attempt + "/" + data.max + ")...");
         break;
-
       case "fatal":
         state.running = false;
         closeStream();
         setControls("error");
         showStatus(data.error || "Критическая ошибка");
         break;
-
       case "error":
         showStatus("Ошибка: " + (data.error || ""));
         break;
@@ -432,25 +431,24 @@
     if (state.reconnect < 5) {
       state.reconnect += 1;
       const backoff = Math.min(1000 * Math.pow(2, state.reconnect), 15000);
-      showStatus(
-        "Соединение потеряно. Переподключение (" +
-          state.reconnect +
-          "/5) через " +
-          Math.round(backoff / 1000) +
-          " с..."
-      );
+      showStatus("Соединение потеряно. Переподключение (" + state.reconnect + "/5) через " + Math.round(backoff / 1000) + " с...");
       setTimeout(() => {
         if (state.running && !state.es) connect();
       }, backoff);
     } else {
       state.running = false;
       setControls("error");
-      showStatus("Не удалось переподключиться. Нажмите «Запустить».");
+      showStatus("Не удалось переподключиться. Нажмите «Начать».");
     }
   }
 
   function startScan() {
     if (state.running) return;
+    if (!state.versions.length) {
+      showStatus("Выберите хотя бы одну версию кошелька на вкладке «Настройки».");
+      switchTab("settings");
+      return;
+    }
     state.running = true;
     state.paused = false;
     state.reconnect = 0;
@@ -516,47 +514,55 @@
   el.copySeed.addEventListener("click", () => copyText(state.seed, el.copySeed));
 
   /* ---------------- settings ---------------- */
-  function openModal() {
-    el.settingsModal.hidden = false;
-    document.body.classList.add("modal-open");
-    loadSettings();
-  }
-  function closeModal() {
-    el.settingsModal.hidden = true;
-    document.body.classList.remove("modal-open");
-    el.settingsStatus.hidden = true;
+  function showMessage(target, msg, ok) {
+    target.textContent = msg;
+    target.className = "alert" + (ok ? " alert-success" : "");
+    target.hidden = false;
   }
 
-  el.openSettings.addEventListener("click", openModal);
-  el.closeSettings.addEventListener("click", closeModal);
-  el.settingsModal.addEventListener("click", (event) => {
-    if (event.target && event.target.hasAttribute("data-close")) closeModal();
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !el.settingsModal.hidden) closeModal();
-  });
-
-  function showSettingsMessage(msg, ok) {
-    el.settingsStatus.textContent = msg;
-    el.settingsStatus.className = "alert" + (ok ? " alert-success" : "");
-    el.settingsStatus.hidden = false;
+  function selectedVersions() {
+    const list = [];
+    if (el.verV3R2.checked) list.push("V3R2");
+    if (el.verV4R2.checked) list.push("V4R2");
+    if (el.verV5R1.checked) list.push("V5R1");
+    return list;
   }
 
   function applySettings(data) {
     el.botToken.placeholder = data.has_token ? data.bot_token : "Токен не задан";
     el.userId.value = data.user_id || "";
     el.notifyEnabled.checked = !!data.notify_enabled;
+    el.tgSendSeed.checked = !!data.tg_send_seed;
+    el.tgSendAddresses.checked = data.tg_send_addresses !== false;
+    el.tgSendBalance.checked = data.tg_send_balance !== false;
     el.apiKey.placeholder = data.has_api_key ? data.api_key : "вставьте API-ключ";
     el.scanNetwork.value = data.scan_network || "mainnet";
     el.scanMaxChecks.value = data.scan_max_checks || "0";
     el.serverHost.value = data.server_host || "";
     el.serverPort.value = data.server_port || "";
 
+    const versions = String(data.wallet_versions || "V3R2,V4R2,V5R1")
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+    el.verV3R2.checked = versions.includes("V3R2");
+    el.verV4R2.checked = versions.includes("V4R2");
+    el.verV5R1.checked = versions.includes("V5R1");
+
     state.network = data.scan_network || "mainnet";
     state.maxChecks = data.scan_max_checks || "0";
+    state.versions = selectedVersions();
+    refreshRunInfo();
     el.netChip.innerHTML = '<span class="chip-dot"></span>' + state.network;
     el.apiChip.textContent = data.has_api_key ? "API: ключ" : "API: без ключа";
     loadServerInfo();
+  }
+
+  function refreshRunInfo() {
+    el.runNetwork.textContent = state.network;
+    el.runVersions.textContent = state.versions.length ? state.versions.join(" · ") : "не выбраны";
+    const limit = Number(state.maxChecks || 0);
+    el.runLimit.textContent = limit > 0 ? fmt(limit) : "∞";
   }
 
   async function loadSettings() {
@@ -570,10 +576,17 @@
   }
 
   async function persistSettings() {
+    const versions = selectedVersions();
+    if (!versions.length) throw new Error("Выберите хотя бы одну версию кошелька.");
+
     const body = {
       notify_enabled: el.notifyEnabled.checked,
       scan_network: el.scanNetwork.value,
       scan_max_checks: el.scanMaxChecks.value.trim() || "0",
+      wallet_versions: versions.join(","),
+      tg_send_seed: el.tgSendSeed.checked,
+      tg_send_addresses: el.tgSendAddresses.checked,
+      tg_send_balance: el.tgSendBalance.checked,
       server_host: el.serverHost.value.trim(),
       server_port: el.serverPort.value.trim(),
     };
@@ -596,31 +609,33 @@
 
   el.settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const btn = event.submitter || el.saveSettings;
+    const original = btn.textContent;
     el.settingsStatus.hidden = true;
-    el.saveSettings.disabled = true;
-    const label = el.saveSettings.textContent;
-    el.saveSettings.textContent = "Сохранение…";
+    el.tgStatus.hidden = true;
+    btn.disabled = true;
+    btn.textContent = "Сохранение…";
     try {
       const data = await persistSettings();
       el.botToken.value = "";
       el.apiKey.value = "";
       applySettings(data);
-      showSettingsMessage(
-        "Сохранено. Сеть и лимит применятся при следующем запуске, IP и порт — после перезапуска.",
-        true
-      );
+      const target = state.tab === "telegram" ? el.tgStatus : el.settingsStatus;
+      showMessage(target, "Сохранено. Новые сеть, версии и лимит применятся при следующем запуске; IP и порт — после перезапуска.", true);
     } catch (err) {
-      showSettingsMessage(err instanceof Error ? err.message : "Ошибка", false);
+      const target = state.tab === "telegram" ? el.tgStatus : el.settingsStatus;
+      showMessage(target, err instanceof Error ? err.message : "Ошибка", false);
     } finally {
-      el.saveSettings.disabled = false;
-      el.saveSettings.textContent = label;
+      btn.disabled = false;
+      btn.textContent = original;
     }
   });
 
   el.testTelegram.addEventListener("click", async () => {
     el.testTelegram.disabled = true;
-    const label = el.testTelegram.textContent;
+    const original = el.testTelegram.textContent;
     el.testTelegram.textContent = "Отправка…";
+    el.tgStatus.hidden = true;
     try {
       await persistSettings();
       const resp = await fetch("/api/telegram/test", {
@@ -629,12 +644,12 @@
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || "Ошибка Telegram");
-      showSettingsMessage(data.message || "Тестовое сообщение отправлено.", true);
+      showMessage(el.tgStatus, data.message || "Тестовое сообщение отправлено.", true);
     } catch (err) {
-      showSettingsMessage(err instanceof Error ? err.message : "Ошибка", false);
+      showMessage(el.tgStatus, err instanceof Error ? err.message : "Ошибка", false);
     } finally {
       el.testTelegram.disabled = false;
-      el.testTelegram.textContent = label;
+      el.testTelegram.textContent = original;
     }
   });
 
@@ -646,9 +661,7 @@
       const data = await resp.json();
       const lines = ["Активно: " + data.host + ":" + data.port];
       if (data.addresses && data.addresses.length) {
-        lines.push(
-          "С телефона: " + data.addresses.map((a) => "http://" + a + ":" + data.port).join("  ·  ")
-        );
+        lines.push("С телефона: " + data.addresses.map((a) => "http://" + a + ":" + data.port).join("  ·  "));
       }
       if (data.port_free === false) lines.push("Порт сейчас занят — выберите другой.");
       el.serverAddress.textContent = lines.join("\n");
@@ -682,16 +695,16 @@
       const resp = await fetch("/api/server/check_port?port=" + encodeURIComponent(value));
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || "Ошибка");
-      el.portStatus.textContent = data.free
-        ? "Порт " + data.port + " свободен."
-        : "Порт " + data.port + " занят — выберите другой.";
+      el.portStatus.textContent = data.free ? "Порт " + data.port + " свободен." : "Порт " + data.port + " занят — выберите другой.";
     } catch (err) {
       el.portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
     }
   });
 
   /* ---------------- boot ---------------- */
-  window.addEventListener("resize", drawChart);
+  window.addEventListener("resize", () => {
+    if (state.tab === "scan") drawChart();
+  });
 
   async function boot() {
     setControls("idle");

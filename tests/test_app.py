@@ -172,3 +172,72 @@ def test_telegram_test_requires_session():
     client = create_app(testing=True).test_client()
     response = client.post("/api/telegram/test")
     assert response.status_code == 403
+
+
+def test_settings_saves_versions_and_telegram_content():
+    from pathlib import Path
+
+    settings_path = Path("settings.json")
+    existed = settings_path.exists()
+    backup = settings_path.read_bytes() if existed else None
+    try:
+        client, headers = csrf_client()
+        response = client.post(
+            "/api/settings",
+            json={
+                "notify_enabled": True,
+                "wallet_versions": "V3R2,V5R1",
+                "tg_send_seed": True,
+                "tg_send_addresses": False,
+                "tg_send_balance": False,
+            },
+            headers=headers,
+        )
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body["wallet_versions"] == "V3R2,V5R1"
+        assert body["tg_send_seed"] is True
+        assert body["tg_send_addresses"] is False
+        assert body["tg_send_balance"] is False
+    finally:
+        if backup is None:
+            settings_path.unlink(missing_ok=True)
+        else:
+            settings_path.write_bytes(backup)
+
+
+def test_settings_rejects_empty_versions():
+    client, headers = csrf_client()
+    response = client.post(
+        "/api/settings",
+        json={"notify_enabled": False, "wallet_versions": "bad,unknown"},
+        headers=headers,
+    )
+    assert response.status_code == 400
+
+
+def test_telegram_message_respects_content_options():
+    from app import _format_telegram_message
+
+    wallets = [
+        {"version": "V4R2", "balanceTon": "2.5", "nonBounceable": "UQ1", "bounceable": "EQ1"}
+    ]
+    everything = _format_telegram_message(
+        wallets,
+        "mainnet",
+        {"tg_send_seed": True, "tg_send_addresses": True, "tg_send_balance": True},
+        "alpha beta gamma",
+    )
+    assert "alpha beta gamma" in everything
+    assert "UQ1" in everything and "EQ1" in everything
+    assert "2.5 TON" in everything
+
+    minimal = _format_telegram_message(
+        wallets,
+        "mainnet",
+        {"tg_send_seed": False, "tg_send_addresses": False, "tg_send_balance": False},
+        "alpha beta gamma",
+    )
+    assert "alpha beta gamma" not in minimal
+    assert "UQ1" not in minimal
+    assert "2.5 TON" not in minimal

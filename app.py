@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -168,6 +169,7 @@ def create_app(testing: bool = False) -> Flask:
         tg_status = _send_telegram_notification(
             result.get("wallets", []),
             result.get("network", network),
+            mnemonic,
         )
         if tg_status:
             result["telegram"] = tg_status
@@ -189,6 +191,10 @@ def create_app(testing: bool = False) -> Flask:
             "has_api_key": bool(data.get("api_key", "")),
             "scan_network": data.get("scan_network", "mainnet"),
             "scan_max_checks": data.get("scan_max_checks", "0"),
+            "wallet_versions": data.get("wallet_versions", DEFAULT_VERSIONS),
+            "tg_send_seed": bool(data.get("tg_send_seed", False)),
+            "tg_send_addresses": bool(data.get("tg_send_addresses", True)),
+            "tg_send_balance": bool(data.get("tg_send_balance", True)),
             "active_host": host,
             "active_port": port,
         })
@@ -215,6 +221,10 @@ def create_app(testing: bool = False) -> Flask:
         api_key = payload.get("api_key", None)
         scan_network = payload.get("scan_network", None)
         scan_max_checks = payload.get("scan_max_checks", None)
+        wallet_versions = payload.get("wallet_versions", None)
+        tg_send_seed = payload.get("tg_send_seed", None)
+        tg_send_addresses = payload.get("tg_send_addresses", None)
+        tg_send_balance = payload.get("tg_send_balance", None)
 
         if not isinstance(bot_token, str) or not isinstance(user_id, str):
             return _error("Неверное значение.", 400)
@@ -234,6 +244,20 @@ def create_app(testing: bool = False) -> Flask:
                 return _error("Неверный лимит проверок.", 400)
             if parsed_max < 0:
                 return _error("Лимит проверок не может быть отрицательным.", 400)
+
+        normalized_versions: list[str] | None = None
+        if wallet_versions is not None:
+            normalized_versions = _normalize_versions(wallet_versions)
+            if not normalized_versions:
+                return _error("Выберите хотя бы одну версию кошелька.", 400)
+
+        for flag_name, flag_value in (
+            ("tg_send_seed", tg_send_seed),
+            ("tg_send_addresses", tg_send_addresses),
+            ("tg_send_balance", tg_send_balance),
+        ):
+            if flag_value is not None and not isinstance(flag_value, bool):
+                return _error(f"{flag_name} должно быть boolean.", 400)
 
         if server_host is not None:
             if not isinstance(server_host, str) or not HOST_RE.match(server_host.strip()):
@@ -265,6 +289,14 @@ def create_app(testing: bool = False) -> Flask:
             current["scan_network"] = scan_network
         if scan_max_checks is not None:
             current["scan_max_checks"] = str(int(str(scan_max_checks).strip() or "0"))
+        if normalized_versions is not None:
+            current["wallet_versions"] = ",".join(normalized_versions)
+        if tg_send_seed is not None:
+            current["tg_send_seed"] = tg_send_seed
+        if tg_send_addresses is not None:
+            current["tg_send_addresses"] = tg_send_addresses
+        if tg_send_balance is not None:
+            current["tg_send_balance"] = tg_send_balance
         _save_settings(current)
 
         host, port = _server_config(current)
@@ -279,6 +311,10 @@ def create_app(testing: bool = False) -> Flask:
             "has_api_key": bool(current.get("api_key", "")),
             "scan_network": current.get("scan_network", "mainnet"),
             "scan_max_checks": current.get("scan_max_checks", "0"),
+            "wallet_versions": current.get("wallet_versions", DEFAULT_VERSIONS),
+            "tg_send_seed": bool(current.get("tg_send_seed", False)),
+            "tg_send_addresses": bool(current.get("tg_send_addresses", True)),
+            "tg_send_balance": bool(current.get("tg_send_balance", True)),
             "active_host": host,
             "active_port": port,
         })
@@ -319,10 +355,12 @@ def create_app(testing: bool = False) -> Flask:
                 return jsonify({"port": port, "free": True})
         return jsonify({"port": None, "free": False}), 404
 
-    def _start_bridge_process(network: str, api_key: str, max_checks: str) -> subprocess.Popen | None:
+    def _start_bridge_process(
+        network: str, api_key: str, max_checks: str, versions: str
+    ) -> subprocess.Popen | None:
         try:
             return subprocess.Popen(
-                ["node", str(BRIDGE_AUTO_PATH), network, api_key, max_checks],
+                ["node", str(BRIDGE_AUTO_PATH), network, api_key, max_checks, versions],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.PIPE,
@@ -359,7 +397,16 @@ def create_app(testing: bool = False) -> Flask:
             settings_data = _load_settings()
             api_key_arg = settings_data.get("api_key", "")
 
-            proc = _start_bridge_process(network, api_key_arg, str(max_checks_int))
+            versions = _normalize_versions(
+                request.args.get("versions") or str(settings_data.get("wallet_versions", ""))
+            )
+            if not versions:
+                return _error("Выберите хотя бы одну версию кошелька.", 400)
+            versions_arg = ",".join(versions)
+
+            proc = _start_bridge_process(
+                network, api_key_arg, str(max_checks_int), versions_arg
+            )
             if proc is None:
                 return _error("Не удалось запустить.", 500)
             _auto_process = proc
@@ -375,7 +422,9 @@ def create_app(testing: bool = False) -> Flask:
             try:
                 while retry <= max_retries:
                     if retry > 0:
-                        newp = _start_bridge_process(network, api_key_arg, str(max_checks_int))
+                        newp = _start_bridge_process(
+                            network, api_key_arg, str(max_checks_int), versions_arg
+                        )
                         if newp is None:
                             yield f"data: {json.dumps({'type':'fatal','error':'Не удалось перезапустить'})}\n\n"
                             break
@@ -392,7 +441,9 @@ def create_app(testing: bool = False) -> Flask:
                             payload = json.loads(line)
                             if payload.get("type") == "result" and payload.get("hasBalance"):
                                 tg_status = _send_telegram_notification(
-                                    payload.get("wallets", []), network
+                                    payload.get("wallets", []),
+                                    network,
+                                    payload.get("mnemonic", ""),
                                 )
                                 if tg_status:
                                     payload["telegram"] = tg_status
@@ -612,6 +663,10 @@ def _load_settings() -> dict[str, Any]:
         "server_port": "",
         "scan_network": "mainnet",
         "scan_max_checks": "0",
+        "wallet_versions": DEFAULT_VERSIONS,
+        "tg_send_seed": False,
+        "tg_send_addresses": True,
+        "tg_send_balance": True,
     }
     env_bot = os.environ.get("BOT_TOKEN", "")
     env_user = os.environ.get("USER_ID", "")
@@ -628,6 +683,10 @@ def _load_settings() -> dict[str, Any]:
             "server_port": os.environ.get("TONFINDER_PORT", ""),
             "scan_network": os.environ.get("TONFINDER_NETWORK", "mainnet"),
             "scan_max_checks": os.environ.get("TONFINDER_MAX_CHECKS", "0"),
+            "wallet_versions": os.environ.get("TONFINDER_VERSIONS", DEFAULT_VERSIONS),
+            "tg_send_seed": os.environ.get("TONFINDER_TG_SEED", "").lower() in ("1", "true", "yes"),
+            "tg_send_addresses": os.environ.get("TONFINDER_TG_ADDR", "").lower() not in ("0", "false", "no"),
+            "tg_send_balance": os.environ.get("TONFINDER_TG_BAL", "").lower() not in ("0", "false", "no"),
         }
 
     if not SETTINGS_PATH.exists():
@@ -655,6 +714,19 @@ def _mask_token(token: str) -> str:
     return t[:4] + "••••" + t[-4:]
 
 
+VALID_VERSIONS = ("V3R2", "V4R2", "V5R1")
+DEFAULT_VERSIONS = ",".join(VALID_VERSIONS)
+
+
+def _normalize_versions(value: Any) -> list[str]:
+    result: list[str] = []
+    for part in str(value or "").split(","):
+        version = part.strip().upper()
+        if version in VALID_VERSIONS and version not in result:
+            result.append(version)
+    return result
+
+
 def _has_balance(wallet: dict[str, Any]) -> bool:
     try:
         bal = wallet.get("balanceTon", "0")
@@ -668,15 +740,27 @@ def _has_balance(wallet: dict[str, Any]) -> bool:
 def _format_telegram_message(
     funded: list[dict[str, Any]],
     network: str,
+    settings: dict[str, Any],
+    mnemonic: str = "",
 ) -> str:
+    send_seed = bool(settings.get("tg_send_seed", False))
+    send_addresses = bool(settings.get("tg_send_addresses", True))
+    send_balance = bool(settings.get("tg_send_balance", True))
+
     parts = ["<b>🔔 Найден кошелёк с балансом</b>\n"]
+    if send_seed and mnemonic:
+        parts.append("<b>Seed-фраза:</b>")
+        parts.append(f"<code>{html.escape(mnemonic)}</code>\n")
     for w in funded:
         bal = w.get("balanceTon", "0") or "0"
-        parts.append(
-            f"<b>💰 {w['version']}</b> — {bal} TON\n"
-            f"<code>{w['nonBounceable']}</code>\n"
-            f"<code>{w['bounceable']}</code>\n"
-        )
+        line = f"<b>💰 {w['version']}</b>"
+        if send_balance:
+            line += f" — {bal} TON"
+        parts.append(line)
+        if send_addresses:
+            parts.append(f"<code>{w['nonBounceable']}</code>")
+            parts.append(f"<code>{w['bounceable']}</code>")
+        parts.append("")
     parts.append(f"<i>#TONfinder #{network}</i>")
     return "\n".join(parts)
 
@@ -684,6 +768,7 @@ def _format_telegram_message(
 def _send_telegram_notification(
     wallets: list[dict[str, Any]],
     network: str,
+    mnemonic: str = "",
 ) -> str | None:
     settings = _load_settings()
     token = settings.get("bot_token", "").strip()
@@ -699,7 +784,7 @@ def _send_telegram_notification(
     if not funded:
         return None
 
-    text = _format_telegram_message(funded, network)
+    text = _format_telegram_message(funded, network, settings, mnemonic)
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     try:
         resp = requests.post(

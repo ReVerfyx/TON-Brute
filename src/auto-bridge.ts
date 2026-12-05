@@ -107,6 +107,12 @@ async function main(): Promise<void> {
   const network = (process.argv[2] as Network) || "mainnet";
   const apiKey = process.argv[3] || "";
   const maxChecks = parseInt(process.argv[4] || "0", 10) || Infinity;
+  const allowedVersions = new Set(
+    (process.argv[5] || "V3R2,V4R2,V5R1")
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean),
+  );
 
   let intervalMs = apiKey ? 400 : 1200;
   let consecutiveGood = 0;
@@ -151,7 +157,9 @@ async function main(): Promise<void> {
         const words = await generateMnemonic();
         const phrase = words.join(" ");
 
-        const derived = await deriveWallets(words, network);
+        const derived = (await deriveWallets(words, network)).filter((wallet) =>
+          allowedVersions.has(wallet.version),
+        );
 
         const mapped: Array<{
           version: string;

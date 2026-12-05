@@ -10,7 +10,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
-  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
   <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
@@ -28,100 +27,224 @@
     <div class="topbar-right">
       <span class="chip" id="netChip"><span class="chip-dot"></span>mainnet</span>
       <span class="chip chip-muted" id="apiChip">API: —</span>
-      <button class="icon-button" id="openSettings" type="button" aria-label="Настройки">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      </button>
     </div>
   </header>
 
   <main class="shell">
-    <section class="hero">
-      <div class="hero-main">
-        <p class="eyebrow">Автоматический сканер TON</p>
-        <h1>Скорость, статистика и уведомления <span class="grad">в реальном времени</span></h1>
-        <p class="lede">Сканер генерирует 24-словные мнемоники, выводит адреса V3R2 · V4R2 · V5R1 и проверяет баланс. Управляйте с телефона или ПК.</p>
+    <nav class="tabs" role="tablist" aria-label="Разделы">
+      <button class="tab is-active" type="button" role="tab" data-tab="scan" aria-selected="true">Сканер</button>
+      <button class="tab" type="button" role="tab" data-tab="telegram" aria-selected="false">Telegram-бот</button>
+      <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false">Настройки</button>
+    </nav>
 
-        <div class="controls">
-          <button class="btn btn-primary" id="autoStart" type="button" hidden><span class="btn-ico">▶</span>Запустить</button>
-          <button class="btn btn-ghost" id="autoPause" type="button" hidden><span class="btn-ico">❚❚</span>Пауза</button>
-          <button class="btn btn-ghost" id="autoResume" type="button" hidden><span class="btn-ico">▶</span>Продолжить</button>
-          <button class="btn btn-danger" id="autoStop" type="button" hidden><span class="btn-ico">■</span>Остановить</button>
-          <span class="state-pill state-idle" id="autoState"><span class="state-dot"></span><span id="autoStateText">Ожидание</span></span>
+    <section class="tab-panel is-active" id="panel-scan" role="tabpanel">
+      <div class="hero">
+        <div class="hero-main">
+          <p class="eyebrow">Автоматический сканер TON</p>
+          <h1>Брутфорс мнемоник <span class="grad">в реальном времени</span></h1>
+          <p class="lede">Сканер генерирует 24-словные мнемоники, выводит адреса выбранных версий кошельков и проверяет баланс. Управляй с телефона или ПК.</p>
+
+          <div class="controls">
+            <button class="btn btn-primary btn-lg" id="autoStart" type="button"><span class="btn-ico">▶</span>Начать</button>
+            <button class="btn btn-ghost" id="autoPause" type="button" hidden><span class="btn-ico">❚❚</span>Пауза</button>
+            <button class="btn btn-ghost" id="autoResume" type="button" hidden><span class="btn-ico">▶</span>Продолжить</button>
+            <button class="btn btn-danger" id="autoStop" type="button" hidden><span class="btn-ico">■</span>Стоп</button>
+            <span class="state-pill state-idle" id="autoState"><span class="state-dot"></span><span id="autoStateText">Ожидание</span></span>
+          </div>
+
+          <div class="run-info">
+            <span>сеть <b id="runNetwork">mainnet</b></span>
+            <span>версии <b id="runVersions">V3R2 · V4R2 · V5R1</b></span>
+            <span>лимит <b id="runLimit">∞</b></span>
+          </div>
+
+          <div id="autoStatus" class="alert" role="status" hidden></div>
         </div>
 
-        <div id="autoStatus" class="alert" role="status" hidden></div>
+        <div class="speed-card">
+          <div class="speed-head">
+            <span class="speed-title">Скорость проверки</span>
+            <span class="speed-badge" id="speedBadge">0.00/с</span>
+          </div>
+          <div class="speed-row">
+            <div class="speed-value" id="speedValue">0.00</div>
+            <div class="speed-unit">проверок<br>в секунду</div>
+          </div>
+          <div class="speed-meta">
+            <span>≈ <b id="speedPerMin">0</b> мнемоник/мин</span>
+            <span>интервал <b id="autoInterval">—</b> мс</span>
+          </div>
+          <canvas id="speedChart" class="speed-chart" height="96"></canvas>
+          <div class="speed-foot"><span id="chartHint">График заполняется после запуска</span></div>
+        </div>
       </div>
 
-      <div class="speed-card">
-        <div class="speed-head">
-          <span class="speed-title">Скорость проверки</span>
-          <span class="speed-badge" id="speedBadge">0.00/с</span>
-        </div>
-        <div class="speed-row">
-          <div class="speed-value" id="speedValue">0.00</div>
-          <div class="speed-unit">проверок<br>в секунду</div>
-        </div>
-        <div class="speed-meta">
-          <span>≈ <b id="speedPerMin">0</b> мнемоник/мин</span>
-          <span>интервал <b id="autoInterval">—</b> мс</span>
-        </div>
-        <canvas id="speedChart" class="speed-chart" height="96"></canvas>
-        <div class="speed-foot"><span id="chartHint">График заполняется после запуска</span></div>
+      <div class="stats">
+        <article class="stat-card"><span class="stat-label">Проверено</span><span class="stat-num" id="autoChecked">0</span></article>
+        <article class="stat-card"><span class="stat-label">Найдено</span><span class="stat-num accent" id="autoFound">0</span></article>
+        <article class="stat-card"><span class="stat-label">Средняя скорость</span><span class="stat-num" id="avgRate">0</span><span class="stat-unit">мнемоник/мин</span></article>
+        <article class="stat-card"><span class="stat-label">Время работы</span><span class="stat-num" id="autoElapsed">—</span></article>
+        <article class="stat-card"><span class="stat-label">Всего сгенерировано</span><span class="stat-num" id="totalNonce">0</span></article>
+        <article class="stat-card"><span class="stat-label">Ошибки API</span><span class="stat-num" id="authErrors">0</span></article>
       </div>
+
+      <section class="panel live-panel">
+        <div class="panel-head">
+          <h2>Текущая проверка</h2>
+          <span class="panel-sub" id="liveMode">готова к запуску</span>
+        </div>
+        <div class="seed-box">
+          <code class="seed-text" id="autoCurrentSeedText">Нажмите «Начать»...</code>
+          <button class="copy-btn" id="copySeed" type="button">Копировать</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Найденные кошельки <span class="count-badge" id="foundCount">0</span></h2>
+          <span class="panel-sub">сохраняются в found_wallets.txt</span>
+        </div>
+        <div class="found-list" id="autoFoundList">
+          <div class="empty-state" id="foundEmpty">
+            <div class="empty-ico" aria-hidden="true">◇</div>
+            <p>Пока ничего не найдено</p>
+            <span>Кошельки с балансом появятся здесь.</span>
+          </div>
+        </div>
+      </section>
     </section>
 
-    <section class="stats">
-      <article class="stat-card">
-        <span class="stat-label">Проверено</span>
-        <span class="stat-num" id="autoChecked">0</span>
-      </article>
-      <article class="stat-card">
-        <span class="stat-label">Найдено</span>
-        <span class="stat-num accent" id="autoFound">0</span>
-      </article>
-      <article class="stat-card">
-        <span class="stat-label">Средняя скорость</span>
-        <span class="stat-num" id="avgRate">0</span>
-        <span class="stat-unit">мнемоник/мин</span>
-      </article>
-      <article class="stat-card">
-        <span class="stat-label">Время работы</span>
-        <span class="stat-num" id="autoElapsed">—</span>
-      </article>
-      <article class="stat-card">
-        <span class="stat-label">Всего сгенерировано</span>
-        <span class="stat-num" id="totalNonce">0</span>
-      </article>
-      <article class="stat-card">
-        <span class="stat-label">Ошибки API</span>
-        <span class="stat-num" id="authErrors">0</span>
-      </article>
-    </section>
+    <form id="settingsForm">
+      <section class="tab-panel" id="panel-telegram" role="tabpanel">
+        <div class="panel settings-card">
+          <div class="panel-head">
+            <h2><span class="sec-ico">✈</span>Telegram-бот</h2>
+            <span class="panel-sub">уведомления о найденных кошельках</span>
+          </div>
 
-    <section class="panel live-panel">
-      <div class="panel-head">
-        <h2>Текущая проверка</h2>
-        <span class="panel-sub" id="liveMode">готова к запуску</span>
-      </div>
-      <div class="seed-box">
-        <code class="seed-text" id="autoCurrentSeedText">Запуск...</code>
-        <button class="copy-btn" id="copySeed" type="button">Копировать</button>
-      </div>
-    </section>
+          <div class="field-row">
+            <div class="field">
+              <label for="botToken">Токен бота</label>
+              <input id="botToken" type="password" placeholder="1234567890:ABC..." autocomplete="off">
+              <small>Получите токен у <b>@BotFather</b></small>
+            </div>
+            <div class="field">
+              <label for="userId">User ID</label>
+              <input id="userId" type="text" placeholder="123456789" autocomplete="off">
+              <small>Свой ID узнать у <b>@userinfobot</b></small>
+            </div>
+          </div>
 
-    <section class="panel">
-      <div class="panel-head">
-        <h2>Найденные кошельки <span class="count-badge" id="foundCount">0</span></h2>
-        <span class="panel-sub">сохраняются в found_wallets.txt</span>
-      </div>
-      <div class="found-list" id="autoFoundList">
-        <div class="empty-state" id="foundEmpty">
-          <div class="empty-ico" aria-hidden="true">◇</div>
-          <p>Пока ничего не найдено</p>
-          <span>Кошельки с балансом появятся здесь.</span>
+          <div class="switch-row">
+            <div class="switch-copy">
+              <strong>Уведомления включены</strong>
+              <small>Бот присылает сообщение, когда у кошелька баланс больше нуля</small>
+            </div>
+            <label class="switch">
+              <input id="notifyEnabled" type="checkbox">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <div class="section-label">Что высылать</div>
+          <div class="check-list">
+            <label class="check-row">
+              <input type="checkbox" id="tgSendSeed">
+              <span class="check-box" aria-hidden="true"></span>
+              <span class="check-text"><strong>Seed-фраза</strong><small>24 слова найденного кошелька</small></span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="tgSendAddresses">
+              <span class="check-box" aria-hidden="true"></span>
+              <span class="check-text"><strong>Адреса</strong><small>Non-bounceable (UQ) и Bounceable (EQ)</small></span>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="tgSendBalance">
+              <span class="check-box" aria-hidden="true"></span>
+              <span class="check-text"><strong>Баланс</strong><small>Сумма в TON на кошельке</small></span>
+            </label>
+          </div>
+          <p class="hint-note">Seed-фраза уйдёт в Telegram. Включайте, только если понимаете риск.</p>
+
+          <div id="tgStatus" class="alert" role="alert" hidden></div>
+
+          <div class="form-actions">
+            <button class="btn btn-ghost" id="testTelegram" type="button">Тестовое сообщение</button>
+            <button class="btn btn-primary" type="submit">Сохранить</button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+
+      <section class="tab-panel" id="panel-settings" role="tabpanel">
+        <div class="settings-grid">
+          <div class="panel settings-card">
+            <div class="panel-head">
+              <h2><span class="sec-ico">⚡</span>Что брутфорсить</h2>
+            </div>
+
+            <div class="field">
+              <label>Версии кошельков</label>
+              <div class="ver-checks">
+                <label class="ver-chip"><input type="checkbox" id="verV3R2" value="V3R2"><span>V3R2</span></label>
+                <label class="ver-chip"><input type="checkbox" id="verV4R2" value="V4R2"><span>V4R2</span></label>
+                <label class="ver-chip"><input type="checkbox" id="verV5R1" value="V5R1"><span>V5R1</span></label>
+              </div>
+              <small>Можно выбрать одну, две или все три версии</small>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="scanNetwork">Сеть</label>
+                <select id="scanNetwork">
+                  <option value="mainnet">mainnet</option>
+                  <option value="testnet">testnet</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="scanMaxChecks">Лимит проверок</label>
+                <input id="scanMaxChecks" type="number" min="0" step="1" placeholder="0 — без лимита">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="apiKey">TON Center API-ключ <span class="opt">быстрее</span></label>
+              <input id="apiKey" type="password" placeholder="вставьте API-ключ" autocomplete="off">
+              <small>С ключом интервал меньше. Ключ выдаётся на toncenter.com</small>
+            </div>
+          </div>
+
+          <div class="panel settings-card">
+            <div class="panel-head">
+              <h2><span class="sec-ico">◍</span>Сервер</h2>
+            </div>
+
+            <div class="field">
+              <label for="serverHost">IP сервера (host)</label>
+              <input id="serverHost" type="text" placeholder="0.0.0.0" autocomplete="off" spellcheck="false">
+              <small><b>0.0.0.0</b> — доступ по сети и с телефона, <b>127.0.0.1</b> — только этот ПК</small>
+            </div>
+
+            <div class="field">
+              <label for="serverPort">Порт</label>
+              <div class="port-row">
+                <input id="serverPort" type="number" min="1" max="65535" placeholder="5000" autocomplete="off">
+                <button type="button" class="btn btn-ghost btn-sm" id="findPort">Свободный</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="checkPort">Проверить</button>
+              </div>
+              <small id="portStatus">Популярные порты могут быть заняты — нажмите «Свободный».</small>
+            </div>
+
+            <div class="server-address" id="serverAddress" hidden></div>
+            <p class="hint-note">После смены IP или порта перезапустите приложение.</p>
+          </div>
+        </div>
+
+        <div id="settingsStatus" class="alert" role="alert" hidden></div>
+        <div class="form-actions form-actions-end">
+          <button class="btn btn-primary btn-lg" id="saveSettings" type="submit">Сохранить настройки</button>
+        </div>
+      </section>
+    </form>
   </main>
 
   <footer class="foot">
@@ -129,91 +252,6 @@
     <span>Данные обрабатываются на вашем сервере</span>
   </footer>
 
-  <div id="settingsModal" class="modal" hidden>
-    <div class="modal-backdrop" data-close></div>
-    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-      <div class="modal-head">
-        <div>
-          <p class="eyebrow">Конфигурация</p>
-          <h2 id="settingsTitle">Настройки</h2>
-        </div>
-        <button class="icon-button" id="closeSettings" type="button" aria-label="Закрыть">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-
-      <form id="settingsForm" class="settings-form">
-        <section class="settings-section">
-          <h3><span class="sec-ico">⚡</span>Сканер</h3>
-          <div class="field-row">
-            <div class="field">
-              <label for="scanNetwork">Сеть</label>
-              <select id="scanNetwork">
-                <option value="mainnet">mainnet</option>
-                <option value="testnet">testnet</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="scanMaxChecks">Лимит проверок</label>
-              <input id="scanMaxChecks" type="number" min="0" step="1" placeholder="0 — без лимита">
-            </div>
-          </div>
-          <div class="field">
-            <label for="apiKey">TON Center API-ключ <span class="opt">ускоряет проверку</span></label>
-            <input id="apiKey" type="password" placeholder="вставьте API-ключ" autocomplete="off">
-            <small>С ключом интервал меньше. Ключ выдаётся на toncenter.com</small>
-          </div>
-        </section>
-
-        <section class="settings-section">
-          <h3><span class="sec-ico">✈</span>Telegram-бот</h3>
-          <div class="field">
-            <label for="botToken">Токен бота</label>
-            <input id="botToken" type="password" placeholder="1234567890:ABC..." autocomplete="off">
-            <small>Получите токен у @BotFather</small>
-          </div>
-          <div class="field">
-            <label for="userId">User ID</label>
-            <input id="userId" type="text" placeholder="123456789" autocomplete="off">
-            <small>Свой ID можно узнать у @userinfobot</small>
-          </div>
-          <div class="switch-row">
-            <div class="switch-copy">
-              <strong>Уведомления</strong>
-              <small>Сообщение, когда баланс больше нуля</small>
-            </div>
-            <label class="switch">
-              <input id="notifyEnabled" type="checkbox">
-              <span class="switch-track"></span>
-            </label>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="testTelegram">Отправить тестовое сообщение</button>
-        </section>
-
-        <section class="settings-section">
-          <h3><span class="sec-ico">◍</span>Сервер</h3>
-          <div class="field">
-            <label for="serverHost">IP сервера (host)</label>
-            <input id="serverHost" type="text" placeholder="0.0.0.0" autocomplete="off" spellcheck="false">
-            <small><b>0.0.0.0</b> — доступ по сети и с телефона, <b>127.0.0.1</b> — только этот ПК</small>
-          </div>
-          <div class="field">
-            <label for="serverPort">Порт</label>
-            <div class="port-row">
-              <input id="serverPort" type="number" min="1" max="65535" placeholder="5000" autocomplete="off">
-              <button type="button" class="btn btn-ghost btn-sm" id="findPort">Свободный</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="checkPort">Проверить</button>
-            </div>
-            <small id="portStatus">Популярные порты могут быть заняты — нажмите «Свободный».</small>
-          </div>
-          <div class="server-address" id="serverAddress" hidden></div>
-          <p class="hint-note">После смены IP или порта перезапустите приложение.</p>
-        </section>
-
-        <div id="settingsStatus" class="alert" role="alert" hidden></div>
-        <button class="btn btn-primary btn-block" id="saveSettings" type="submit">Сохранить настройки</button>
-      </form>
-    </div>
-  </div>
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </body>
 </html>
