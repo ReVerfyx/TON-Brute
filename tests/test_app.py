@@ -1,8 +1,16 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
+
+import pytest
 
 from app import create_app
+
+
+ROOT = Path(__file__).resolve().parents[1]
+HAS_BRIDGE = (ROOT / "dist" / "bridge.js").exists()
+HAS_CRYPTO = (ROOT / "node_modules" / "@ton" / "crypto").exists()
 
 
 def csrf_client():
@@ -33,6 +41,7 @@ def test_recovery_requires_csrf():
     assert response.status_code == 403
 
 
+@pytest.mark.skipif(not HAS_BRIDGE, reason="нужен npm run build (dist/bridge.js)")
 def test_invalid_phrase_is_rejected_without_echoing_it():
     client, headers = csrf_client()
     phrase = "one two three four five six seven eight nine ten eleven twelve"
@@ -46,6 +55,10 @@ def test_invalid_phrase_is_rejected_without_echoing_it():
     assert phrase not in response.get_data(as_text=True)
 
 
+@pytest.mark.skipif(
+    not (HAS_BRIDGE and HAS_CRYPTO),
+    reason="нужны npm install и npm run build",
+)
 def test_ephemeral_valid_phrase_derives_three_wallets_offline():
     generated = subprocess.run(
         [
@@ -241,3 +254,63 @@ def test_telegram_message_respects_content_options():
     assert "alpha beta gamma" not in minimal
     assert "UQ1" not in minimal
     assert "2.5 TON" not in minimal
+
+
+def test_default_bind_is_lan_reachable():
+    import app as app_module
+
+    assert app_module.DEFAULT_HOST == "0.0.0.0"
+    assert app_module.DEFAULT_PORT == 23045
+
+
+def test_start_scripts_launch_web_app_not_cli():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    sh = (root / "start.sh").read_text(encoding="utf-8")
+    bat = (root / "start.bat").read_text(encoding="utf-8")
+    assert "app.py" in sh and "run.py" not in sh
+    assert "app.py" in bat and "run.py" not in bat
+
+
+def test_load_settings_merges_env_over_file(tmp_path, monkeypatch):
+    import json
+
+    import app as app_module
+
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps(
+            {
+                "bot_token": "file-token",
+                "server_host": "0.0.0.0",
+                "server_port": "23470",
+                "wallet_versions": "V3R2",
+                "scan_network": "mainnet",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(app_module, "SETTINGS_PATH", settings_file)
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+    monkeypatch.setenv("API_KEY", "env-key")
+
+    data = app_module._load_settings()
+
+    assert data["bot_token"] == "file-token"
+    assert data["api_key"] == "env-key"
+    assert data["server_port"] == "23470"
+    assert data["wallet_versions"] == "V3R2"
+
+
+def test_check_port_reports_active_port_as_self():
+    import app as app_module
+
+    client, _headers = csrf_client()
+    _host, port = app_module._server_config()
+    response = client.get(f"/api/server/check_port?port={port}")
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["free"] is True
+    assert "note" in body

@@ -16,11 +16,12 @@ if not exist "dist\auto-bridge.js" (
 
 echo.
 echo  ========================================
-echo   TONfinder Scanner Service
+echo   TONfinder — веб-интерфейс
 echo  ========================================
-echo.
+echo  IP и порт берутся из настроек (settings.json).
+echo  По умолчанию: http://0.0.0.0:23045
 echo  Для остановки нажмите Ctrl+C
 echo.
 
-call ".venv\Scripts\python.exe" run.py
+call ".venv\Scripts\python.exe" app.py
 if errorlevel 1 pause

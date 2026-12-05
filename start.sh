@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Запуск веб-интерфейса TONfinder на IP и порту из настроек.
+# По умолчанию: 0.0.0.0:23045 (доступ с телефона).
+# Переопределить: TONFINDER_HOST=0.0.0.0 TONFINDER_PORT=23045 ./start.sh
 set -e
 cd "$(dirname "$0")"
 
@@ -11,7 +14,4 @@ if [ ! -f dist/auto-bridge.js ]; then
   exit 1
 fi
 
-HOST="${TONFINDER_HOST:-127.0.0.1}"
-PORT="${TONFINDER_PORT:-5000}"
-echo "TONfinder: http://${HOST}:${PORT}"
 exec .venv/bin/python app.py

@@ -32,9 +32,9 @@
 
   <main class="shell">
     <nav class="tabs" role="tablist" aria-label="Разделы">
-      <button class="tab is-active" type="button" role="tab" data-tab="scan" aria-selected="true">Сканер</button>
-      <button class="tab" type="button" role="tab" data-tab="telegram" aria-selected="false">Telegram-бот</button>
-      <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false">Настройки</button>
+      <button class="tab is-active" type="button" role="tab" data-tab="scan" aria-selected="true" aria-controls="panel-scan">Сканер</button>
+      <button class="tab" type="button" role="tab" data-tab="telegram" aria-selected="false" aria-controls="panel-telegram">Telegram-бот</button>
+      <button class="tab" type="button" role="tab" data-tab="settings" aria-selected="false" aria-controls="panel-settings">Настройки</button>
     </nav>
 
     <section class="tab-panel is-active" id="panel-scan" role="tabpanel">
@@ -227,7 +227,7 @@
             <div class="field">
               <label for="serverPort">Порт</label>
               <div class="port-row">
-                <input id="serverPort" type="number" min="1" max="65535" placeholder="5000" autocomplete="off">
+                <input id="serverPort" type="number" min="1" max="65535" inputmode="numeric" placeholder="23045" autocomplete="off">
                 <button type="button" class="btn btn-ghost btn-sm" id="findPort">Свободный</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="checkPort">Проверить</button>
               </div>

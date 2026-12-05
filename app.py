@@ -32,8 +32,8 @@ _last_attempt_cleanup = time.monotonic()
 IS_RENDER = bool(os.environ.get("RENDER"))
 
 HOST_RE = re.compile(r"^[A-Za-z0-9._:\-]*$")
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 5000
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 23045
 
 
 def _cleanup_process(p: subprocess.Popen | None) -> None:
@@ -339,6 +339,13 @@ def create_app(testing: bool = False) -> Flask:
             return _error("Неверный порт.", 400)
         if not 1 <= port <= 65535:
             return _error("Порт должен быть от 1 до 65535.", 400)
+        _host, active_port = _server_config()
+        if port == active_port:
+            return jsonify({
+                "port": port,
+                "free": True,
+                "note": f"Порт {port} — текущий порт приложения, он уже используется им самим.",
+            })
         return jsonify({"port": port, "free": _port_is_free(port)})
 
     @app.get("/api/server/free_port")
@@ -616,7 +623,35 @@ def _local_addresses() -> list[str]:
         probe.close()
     except OSError:
         pass
+    try:
+        out = subprocess.run(
+            ["ip", "-4", "-o", "addr", "show"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        ).stdout
+        for line in out.splitlines():
+            parts = line.split()
+            if "inet" in parts:
+                addr = parts[parts.index("inet") + 1].split("/")[0]
+                addresses.add(addr)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        pass
     return sorted(a for a in addresses if not a.startswith("127."))
+
+
+def _public_ip() -> str | None:
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip"):
+        try:
+            resp = requests.get(url, timeout=2)
+            if resp.ok:
+                ip = resp.text.strip()
+                if ip and len(ip) <= 45:
+                    return ip
+        except requests.RequestException:
+            continue
+    return None
 
 
 def _run_bridge(mnemonic: str, network: str, offline: bool) -> dict[str, Any]:
@@ -668,38 +703,62 @@ def _load_settings() -> dict[str, Any]:
         "tg_send_addresses": True,
         "tg_send_balance": True,
     }
-    env_bot = os.environ.get("BOT_TOKEN", "")
-    env_user = os.environ.get("USER_ID", "")
-    env_notify = os.environ.get("NOTIFY_ENABLED", "").lower() in ("1", "true", "yes")
-    env_api = os.environ.get("API_KEY", "")
+    data: dict[str, Any] = dict(dflt)
 
-    if env_bot or env_user or env_api:
-        return {
-            "bot_token": env_bot,
-            "user_id": env_user,
-            "notify_enabled": env_notify,
-            "api_key": env_api,
-            "server_host": os.environ.get("TONFINDER_HOST", ""),
-            "server_port": os.environ.get("TONFINDER_PORT", ""),
-            "scan_network": os.environ.get("TONFINDER_NETWORK", "mainnet"),
-            "scan_max_checks": os.environ.get("TONFINDER_MAX_CHECKS", "0"),
-            "wallet_versions": os.environ.get("TONFINDER_VERSIONS", DEFAULT_VERSIONS),
-            "tg_send_seed": os.environ.get("TONFINDER_TG_SEED", "").lower() in ("1", "true", "yes"),
-            "tg_send_addresses": os.environ.get("TONFINDER_TG_ADDR", "").lower() not in ("0", "false", "no"),
-            "tg_send_balance": os.environ.get("TONFINDER_TG_BAL", "").lower() not in ("0", "false", "no"),
-        }
+    if SETTINGS_PATH.exists():
+        try:
+            stored = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            if isinstance(stored, dict):
+                for key in dflt:
+                    data[key] = stored.get(key, dflt[key])
+        except (json.JSONDecodeError, OSError):
+            pass
 
-    if not SETTINGS_PATH.exists():
-        return dflt
+    env_bot = os.environ.get("BOT_TOKEN", "").strip()
+    env_user = os.environ.get("USER_ID", "").strip()
+    env_notify = os.environ.get("NOTIFY_ENABLED", "").strip()
+    env_api = os.environ.get("API_KEY", "").strip()
+    env_network = os.environ.get("TONFINDER_NETWORK", "").strip()
+    env_max = os.environ.get("TONFINDER_MAX_CHECKS", "").strip()
+    env_versions = os.environ.get("TONFINDER_VERSIONS", "").strip()
+    env_seed = os.environ.get("TONFINDER_TG_SEED", "").strip()
+    env_addr = os.environ.get("TONFINDER_TG_ADDR", "").strip()
+    env_bal = os.environ.get("TONFINDER_TG_BAL", "").strip()
+
+    if env_bot:
+        data["bot_token"] = env_bot
+    if env_user:
+        data["user_id"] = env_user
+    if env_notify:
+        data["notify_enabled"] = env_notify.lower() in ("1", "true", "yes")
+    if env_api:
+        data["api_key"] = env_api
+    if env_network in {"mainnet", "testnet"}:
+        data["scan_network"] = env_network
+    if env_max:
+        try:
+            if int(env_max) >= 0:
+                data["scan_max_checks"] = str(int(env_max))
+        except ValueError:
+            pass
+    if env_versions:
+        data["wallet_versions"] = env_versions
+    if env_seed:
+        data["tg_send_seed"] = env_seed.lower() in ("1", "true", "yes")
+    if env_addr:
+        data["tg_send_addresses"] = env_addr.lower() not in ("0", "false", "no")
+    if env_bal:
+        data["tg_send_balance"] = env_bal.lower() not in ("0", "false", "no")
+
+    versions = _normalize_versions(data.get("wallet_versions"))
+    data["wallet_versions"] = ",".join(versions) if versions else DEFAULT_VERSIONS
     try:
-        data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            for k in dflt:
-                data.setdefault(k, dflt[k])
-            return data
-    except (json.JSONDecodeError, OSError):
-        pass
-    return dflt
+        if int(str(data.get("scan_max_checks", "0")).strip() or "0") < 0:
+            raise ValueError
+        data["scan_max_checks"] = str(int(str(data.get("scan_max_checks", "0")).strip() or "0"))
+    except (TypeError, ValueError):
+        data["scan_max_checks"] = "0"
+    return data
 
 
 def _save_settings(data: dict[str, Any]) -> None:
@@ -719,8 +778,12 @@ DEFAULT_VERSIONS = ",".join(VALID_VERSIONS)
 
 
 def _normalize_versions(value: Any) -> list[str]:
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(part) for part in value]
+    else:
+        parts = str(value or "").split(",")
     result: list[str] = []
-    for part in str(value or "").split(","):
+    for part in parts:
         version = part.strip().upper()
         if version in VALID_VERSIONS and version not in result:
             result.append(version)
@@ -837,12 +900,23 @@ if __name__ == "__main__":
         from waitress import serve
 
         host, port = _server_config()
-        url = f"http://{host}:{port}"
-        print(f"TONfinder: {url}")
-        if host in {"127.0.0.1", "localhost", "::1"}:
-            if os.environ.get("TONFINDER_NO_BROWSER") != "1":
-                threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        loopback = host in {"127.0.0.1", "localhost", "::1"}
+        print(f"TONfinder слушает {host}:{port}")
+        print(f"  На этом ПК: http://127.0.0.1:{port}")
+        if loopback:
+            print("  Внимание: сервер доступен только с этой машины.")
+            print("  Для доступа с телефона укажите в настройках host 0.0.0.0 или запустите: TONFINDER_HOST=0.0.0.0 ./start.sh")
         else:
-            for addr in _local_addresses():
-                print(f"  Доступ с телефона: http://{addr}:{port}")
+            locals_ = _local_addresses()
+            if locals_:
+                print("  Локальная сеть:")
+                for addr in locals_:
+                    print(f"    http://{addr}:{port}")
+            public = _public_ip()
+            if public:
+                print(f"  Внешний IP (проверь, что порт открыт снаружи): http://{public}:{port}")
+            print("  Если с телефона не открывается — открой порт в ufw и в security group провайдера.")
+            print("  Диагностика: ./doctor.sh")
+        if os.name == "nt" and os.environ.get("TONFINDER_NO_BROWSER") != "1":
+            threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
         serve(app, host=host, port=port, threads=4)

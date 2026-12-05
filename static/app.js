@@ -540,6 +540,8 @@
     el.scanMaxChecks.value = data.scan_max_checks || "0";
     el.serverHost.value = data.server_host || "";
     el.serverPort.value = data.server_port || "";
+    el.serverHost.placeholder = data.active_host || "0.0.0.0";
+    el.serverPort.placeholder = String(data.active_port || "23045");
 
     const versions = String(data.wallet_versions || "V3R2,V4R2,V5R1")
       .split(",")
@@ -663,7 +665,6 @@
       if (data.addresses && data.addresses.length) {
         lines.push("С телефона: " + data.addresses.map((a) => "http://" + a + ":" + data.port).join("  ·  "));
       }
-      if (data.port_free === false) lines.push("Порт сейчас занят — выберите другой.");
       el.serverAddress.textContent = lines.join("\n");
       el.serverAddress.hidden = false;
     } catch {
@@ -695,7 +696,11 @@
       const resp = await fetch("/api/server/check_port?port=" + encodeURIComponent(value));
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || "Ошибка");
-      el.portStatus.textContent = data.free ? "Порт " + data.port + " свободен." : "Порт " + data.port + " занят — выберите другой.";
+      if (data.note) {
+        el.portStatus.textContent = data.note;
+      } else {
+        el.portStatus.textContent = data.free ? "Порт " + data.port + " свободен." : "Порт " + data.port + " занят — выберите другой.";
+      }
     } catch (err) {
       el.portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
     }

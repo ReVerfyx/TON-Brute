@@ -4,31 +4,23 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import requests
 
+from app import (
+    DEFAULT_VERSIONS,
+    _format_telegram_message,
+    _has_balance,
+    _load_settings,
+    _normalize_versions,
+)
+
 
 BASE_DIR = Path(__file__).resolve().parent
-SETTINGS_PATH = BASE_DIR / "settings.json"
 BRIDGE_PATH = BASE_DIR / "dist" / "auto-bridge.js"
-
-
-def load_settings() -> dict[str, Any]:
-    if not SETTINGS_PATH.exists():
-        return {"bot_token": "", "user_id": "", "notify_enabled": False}
-    try:
-        data = json.loads(SETTINGS_PATH.read_text("utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (json.JSONDecodeError, OSError):
-        return {}
-
-
-def save_settings(data: dict[str, Any]) -> None:
-    SETTINGS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
 
 
 def send_telegram(token: str, chat_id: str, text: str) -> bool:
@@ -46,19 +38,6 @@ def send_telegram(token: str, chat_id: str, text: str) -> bool:
         return r.ok
     except requests.RequestException:
         return False
-
-
-def fmt_funded(mnemonic: str, wallets: list[dict], index: int) -> str:
-    parts = ["<b>💰 Найден кошелёк с балансом</b>\n"]
-    for w in wallets:
-        bal = w.get("balanceTon", "0") or "0"
-        parts.append(
-            f"<b>{w['version']}</b> \u2014 {bal} TON\n"
-            f"<code>{w['nonBounceable']}</code>\n"
-            f"<code>{w['bounceable']}</code>\n"
-        )
-    parts.append(f"<i>#scan_{index} #TONfinder</i>")
-    return "\n".join(parts)
 
 
 def fmt_stats(stats: dict) -> str:
@@ -80,27 +59,45 @@ def main() -> None:
     print("=== TONfinder Scanner Service ===")
     print()
 
-    settings = load_settings()
-    token = os.environ.get("TONFINDER_BOT_TOKEN", "") or settings.get("bot_token", "")
-    token = token.strip()
-    user_id = os.environ.get("TONFINDER_USER_ID", "") or settings.get("user_id", "")
-    user_id = user_id.strip()
-    notify_enabled_str = os.environ.get("TONFINDER_NOTIFY_ENABLED", "")
-    if notify_enabled_str:
-        notify_enabled = notify_enabled_str.lower() in ("1", "true", "yes")
+    settings = _load_settings()
+    token = (os.environ.get("TONFINDER_BOT_TOKEN") or settings.get("bot_token", "")).strip()
+    user_id = (os.environ.get("TONFINDER_USER_ID") or settings.get("user_id", "")).strip()
+    notify_raw = os.environ.get("TONFINDER_NOTIFY_ENABLED", "").strip()
+    if notify_raw:
+        notify_enabled = notify_raw.lower() in ("1", "true", "yes")
     else:
-        notify_enabled = settings.get("notify_enabled", False)
-    api_key = os.environ.get("TONCENTER_API_KEY", "") or settings.get("toncenter_api_key", "") or settings.get("api_key", "")
-    api_key = api_key.strip()
-    stats_interval = int(os.environ.get("TONFINDER_STATS_INTERVAL", "0")) or int(settings.get("stats_interval", 1000))
+        notify_enabled = bool(settings.get("notify_enabled", False))
+    api_key = (
+        os.environ.get("TONCENTER_API_KEY") or settings.get("api_key", "")
+    ).strip()
+
+    network = str(settings.get("scan_network", "mainnet"))
+    if network not in {"mainnet", "testnet"}:
+        network = "mainnet"
+    versions = _normalize_versions(settings.get("wallet_versions"))
+    if not versions:
+        versions = _normalize_versions(DEFAULT_VERSIONS)
+    versions_arg = ",".join(versions)
+
+    max_checks = str(settings.get("scan_max_checks", "0") or "0")
+    if os.environ.get("TONFINDER_MAX_CHECKS", "").strip():
+        max_checks = os.environ["TONFINDER_MAX_CHECKS"].strip()
+
+    try:
+        stats_interval = int(
+            os.environ.get("TONFINDER_STATS_INTERVAL", "0")
+            or settings.get("stats_interval", 1000)
+            or 1000
+        )
+    except (TypeError, ValueError):
+        stats_interval = 1000
+    stats_interval = max(1, stats_interval)
 
     if not token or not user_id:
         print("  [WARN] Bot token или User ID не настроены.")
         print("  Сообщения в Telegram отправляться не будут.")
-    if notify_enabled:
-        print("  [ON] Уведомления Telegram включены")
-    else:
-        print("  [OFF] Уведомления Telegram выключены")
+    print(f"  Уведомления Telegram: {'ON' if notify_enabled else 'OFF'}")
+    print(f"  Сеть: {network} | версии: {versions_arg} | лимит: {max_checks}")
 
     restart_delay = 3
     shutdown = False
@@ -124,13 +121,9 @@ def main() -> None:
             "last_stats_idx": 0,
         }
 
-        args = ["node", str(BRIDGE_PATH), "mainnet"]
-        if api_key:
-            args.append(api_key)
-        else:
-            args.append("")
+        args = ["node", str(BRIDGE_PATH), network, api_key, max_checks, versions_arg]
 
-        print(f"[START] Запуск сканера: {' '.join(args[:3])} ...")
+        print("[START] Запуск сканера...")
         print()
 
         scanner = subprocess.Popen(
@@ -161,35 +154,40 @@ def main() -> None:
                 msg_type = data.get("type")
 
                 if msg_type == "started":
-                    api_k = 'да' if data.get('apiKey') else 'нет'
-                    print(f"  [OK] Сканер запущен | network={data['network']} | api_key={api_k}")
+                    api_k = "да" if data.get("apiKey") else "нет"
+                    print(f"  [OK] Сканер запущен | network={data.get('network')} | api_key={api_k}")
                     if data.get("nonce"):
                         print(f"  [i] Nonce: {data['nonce']} (продолжаем)")
 
                 elif msg_type == "result":
                     stats["total"] += 1
-                    if data.get("hasBalance"):
+                    wallets = data.get("wallets", []) or []
+                    funded = [w for w in wallets if _has_balance(w)]
+
+                    if data.get("hasBalance") and funded:
                         stats["funded"] += 1
-                        for w in data.get("wallets", []):
+                        funded_ton = 0.0
+                        for w in funded:
                             try:
-                                stats["total_ton"] += float(w.get("balanceTon", 0) or 0)
+                                funded_ton += float(w.get("balanceTon", 0) or 0)
                             except (ValueError, TypeError):
                                 pass
+                        stats["total_ton"] += funded_ton
 
                         if notify_enabled and token and user_id:
-                            msg = fmt_funded(
+                            msg = _format_telegram_message(
+                                funded,
+                                network,
+                                settings,
                                 data.get("mnemonic", ""),
-                                data.get("wallets", []),
-                                data.get("index", 0),
                             )
                             ok = send_telegram(token, user_id, msg)
-                            print(f"  [TG] Сообщение отправлено" if ok else "  [TG] Сообщение не отправлено")
+                            print("  [TG] Сообщение отправлено" if ok else "  [TG] Сообщение не отправлено")
 
-                        funded_wallets = [w for w in data.get("wallets", []) if has_balance(w)]
-                        funded_ton = sum(
-                            float(w.get("balanceTon", 0) or 0) for w in funded_wallets
+                        print(
+                            f"  [FUND] #{data.get('index', 0)} Найден баланс! "
+                            f"{funded_ton} TON | {data.get('mnemonic', '')[:40]}..."
                         )
-                        print(f"  [FUND] #{data.get('index', 0)} Найден баланс! {funded_ton} TON | {data.get('mnemonic', '')[:40]}...")
 
                     if stats["total"] % 100 == 0:
                         elapsed = time.time() - stats["start_ts"]
@@ -199,13 +197,14 @@ def main() -> None:
                     if stats["total"] % stats_interval == 0 and stats["total"] > stats["last_stats_idx"]:
                         stats["last_stats_idx"] = stats["total"]
                         if notify_enabled and token and user_id:
-                            msg = fmt_stats(stats)
-                            ok = send_telegram(token, user_id, msg)
-                            print(f"  [TG] Статистика отправлена" if ok else "  [TG] Статистика не отправлена")
+                            ok = send_telegram(token, user_id, fmt_stats(stats))
+                            print("  [TG] Статистика отправлена" if ok else "  [TG] Статистика не отправлена")
 
                 elif msg_type == "progress":
-                    if data.get("checked", 0) % 50 == 0:
-                        print(f"  [i] Прогресс: {data['checked']} проверено | {data.get('found', 0)} найдено | интервал: {data.get('intervalMs', '?')} мс")
+                    print(
+                        f"  [i] Прогресс: {data.get('checked', 0)} проверено | "
+                        f"{data.get('found', 0)} найдено | интервал: {data.get('intervalMs', '?')} мс"
+                    )
 
                 elif msg_type == "error":
                     print(f"  [WARN] Ошибка сканера: {data.get('error', '')}")
@@ -242,14 +241,6 @@ def main() -> None:
             time.sleep(restart_delay)
 
     print("[EXIT] TONfinder остановлен")
-
-
-def has_balance(wallet: dict) -> bool:
-    try:
-        bal = wallet.get("balanceTon", "0")
-        return bal is not None and float(bal) > 0
-    except (ValueError, TypeError):
-        return False
 
 
 if __name__ == "__main__":
