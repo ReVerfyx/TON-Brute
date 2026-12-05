@@ -601,6 +601,8 @@ def _port_is_free(port: int) -> bool:
     except OSError:
         return False
     try:
+        if os.name != "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("0.0.0.0", port))
         return True
     except OSError:
@@ -901,6 +903,21 @@ if __name__ == "__main__":
 
         host, port = _server_config()
         loopback = host in {"127.0.0.1", "localhost", "::1"}
+
+        if not _port_is_free(port):
+            print(f"Ошибка: порт {port} уже занят.")
+            print("Скорее всего, TONfinder уже запущен в другом окне или как сервис.")
+            print("Останови старый процесс и запусти снова:")
+            if os.name == "nt":
+                print(f"  netstat -ano | findstr :{port}")
+                print("  taskkill /PID <PID> /F")
+            else:
+                print(f"  ss -tlnp | grep :{port}")
+                print('  pkill -f "app.py"')
+                print("  # если стоит systemd: sudo systemctl stop tonfinder")
+            print("Либо выбери другой порт в настройках или задай TONFINDER_PORT.")
+            sys.exit(1)
+
         print(f"TONfinder слушает {host}:{port}")
         print(f"  На этом ПК: http://127.0.0.1:{port}")
         if loopback:
@@ -919,4 +936,13 @@ if __name__ == "__main__":
             print("  Диагностика: ./doctor.sh")
         if os.name == "nt" and os.environ.get("TONFINDER_NO_BROWSER") != "1":
             threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
-        serve(app, host=host, port=port, threads=4)
+
+        try:
+            serve(app, host=host, port=port, threads=4)
+        except OSError as exc:
+            if getattr(exc, "errno", None) in (98, 10048):
+                print()
+                print(f"Ошибка: не удалось занять порт {port}: {exc}")
+                print("Порт занят другим процессом. Останови его или выбери другой порт.")
+                sys.exit(1)
+            raise
