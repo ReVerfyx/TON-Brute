@@ -1,443 +1,714 @@
-const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
+(() => {
+  "use strict";
 
-const settingsModal = document.querySelector("#settingsModal");
-const openSettings = document.querySelector("#openSettings");
-const closeSettings = document.querySelector("#closeSettings");
-const settingsForm = document.querySelector("#settingsForm");
-const botToken = document.querySelector("#botToken");
-const userId = document.querySelector("#userId");
-const notifyEnabled = document.querySelector("#notifyEnabled");
-const saveSettings = document.querySelector("#saveSettings");
-const settingsStatus = document.querySelector("#settingsStatus");
-const serverHost = document.querySelector("#serverHost");
-const serverPort = document.querySelector("#serverPort");
-const findPort = document.querySelector("#findPort");
-const checkPort = document.querySelector("#checkPort");
-const portStatus = document.querySelector("#portStatus");
-const serverAddress = document.querySelector("#serverAddress");
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
+  const $ = (id) => document.getElementById(id);
 
-openSettings.addEventListener("click", () => {
-  settingsModal.hidden = false;
-  document.body.style.overflow = "hidden";
-  loadSettings();
-});
+  const el = {
+    netChip: $("netChip"),
+    apiChip: $("apiChip"),
+    openSettings: $("openSettings"),
+    settingsModal: $("settingsModal"),
+    closeSettings: $("closeSettings"),
+    settingsForm: $("settingsForm"),
+    settingsStatus: $("settingsStatus"),
+    botToken: $("botToken"),
+    userId: $("userId"),
+    notifyEnabled: $("notifyEnabled"),
+    apiKey: $("apiKey"),
+    scanNetwork: $("scanNetwork"),
+    scanMaxChecks: $("scanMaxChecks"),
+    testTelegram: $("testTelegram"),
+    serverHost: $("serverHost"),
+    serverPort: $("serverPort"),
+    findPort: $("findPort"),
+    checkPort: $("checkPort"),
+    portStatus: $("portStatus"),
+    serverAddress: $("serverAddress"),
+    saveSettings: $("saveSettings"),
+    autoStart: $("autoStart"),
+    autoPause: $("autoPause"),
+    autoResume: $("autoResume"),
+    autoStop: $("autoStop"),
+    autoState: $("autoState"),
+    autoStateText: $("autoStateText"),
+    autoChecked: $("autoChecked"),
+    autoFound: $("autoFound"),
+    avgRate: $("avgRate"),
+    autoElapsed: $("autoElapsed"),
+    totalNonce: $("totalNonce"),
+    authErrors: $("authErrors"),
+    autoInterval: $("autoInterval"),
+    autoStatus: $("autoStatus"),
+    autoFoundList: $("autoFoundList"),
+    foundEmpty: $("foundEmpty"),
+    foundCount: $("foundCount"),
+    autoCurrentSeedText: $("autoCurrentSeedText"),
+    copySeed: $("copySeed"),
+    liveMode: $("liveMode"),
+    speedValue: $("speedValue"),
+    speedBadge: $("speedBadge"),
+    speedPerMin: $("speedPerMin"),
+    speedChart: $("speedChart"),
+    chartHint: $("chartHint"),
+  };
 
-function closeSettingsModal() {
-  settingsModal.hidden = true;
-  document.body.style.overflow = "";
-  settingsStatus.hidden = true;
-}
+  const state = {
+    running: false,
+    paused: false,
+    network: "mainnet",
+    maxChecks: "0",
+    es: null,
+    reconnect: 0,
+    lastChecked: 0,
+    lastTs: 0,
+    smoothed: 0,
+    history: [],
+    maxHistory: 60,
+    seed: "",
+    foundLocal: 0,
+  };
 
-closeSettings.addEventListener("click", closeSettingsModal);
-settingsModal.addEventListener("click", (e) => {
-  if (e.target.classList.contains("modal-backdrop")) closeSettingsModal();
-});
+  const fmt = (n) => Number(n || 0).toLocaleString("ru-RU");
 
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !settingsModal.hidden) closeSettingsModal();
-});
+  function formatDuration(seconds) {
+    const s = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (h) return `${h}ч ${m}м`;
+    if (m) return `${m}м ${sec}с`;
+    return `${sec}с`;
+  }
 
-settingsForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  settingsStatus.hidden = true;
-  saveSettings.disabled = true;
-  saveSettings.querySelector(".button-label").textContent = "Сохранение…";
-  try {
+  /* ---------------- status + controls ---------------- */
+  function showStatus(msg, kind) {
+    el.autoStatus.textContent = msg;
+    el.autoStatus.className = "alert" + (kind === "ok" ? " alert-success" : "");
+    el.autoStatus.hidden = false;
+  }
+  function hideStatus() {
+    el.autoStatus.hidden = true;
+  }
+
+  const STATE_LABEL = {
+    running: "Работает",
+    paused: "Пауза",
+    idle: "Ожидание",
+    stopped: "Остановлено",
+    error: "Ошибка",
+  };
+  const STATE_CLASS = {
+    running: "state-run",
+    paused: "state-pause",
+    idle: "state-idle",
+    stopped: "state-idle",
+    error: "state-err",
+  };
+  const LIVE_LABEL = {
+    running: "идёт сканирование",
+    paused: "приостановлено",
+    idle: "готова к запуску",
+    stopped: "остановлено",
+    error: "ошибка",
+  };
+
+  function setControls(mode) {
+    const active = mode === "running" || mode === "paused";
+    el.autoStart.hidden = active;
+    el.autoPause.hidden = mode !== "running";
+    el.autoResume.hidden = mode !== "paused";
+    el.autoStop.hidden = !active;
+    el.autoState.className = "state-pill " + (STATE_CLASS[mode] || "state-idle");
+    el.autoStateText.textContent = STATE_LABEL[mode] || "Ожидание";
+    el.liveMode.textContent = LIVE_LABEL[mode] || "";
+  }
+
+  /* ---------------- speed + chart ---------------- */
+  function drawChart() {
+    const canvas = el.speedChart;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth || 320;
+    const h = canvas.clientHeight || 96;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 3; i++) {
+      const y = (h * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    const data = state.history;
+    if (data.length < 2) {
+      ctx.strokeStyle = "rgba(111,242,201,0.22)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, h - 10);
+      ctx.lineTo(w, h - 10);
+      ctx.stroke();
+      return;
+    }
+
+    const max = Math.max(1, ...data);
+    const pad = 10;
+    const stepX = w / (data.length - 1);
+    const yFor = (v) => h - pad - (v / max) * (h - pad * 2);
+    const pts = data.map((v, i) => ({ x: i * stepX, y: yFor(v) }));
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, "rgba(111,242,201,0.34)");
+    grad.addColorStop(1, "rgba(111,242,201,0)");
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    pts.forEach((p) => ctx.lineTo(p.x, p.y));
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.strokeStyle = "#6ff2c9";
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    const last = pts[pts.length - 1];
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#6ff2c9";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 7, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(111,242,201,0.3)";
+    ctx.stroke();
+  }
+
+  function setSpeed(perMin) {
+    const safe = Math.max(0, perMin || 0);
+    const perSec = safe / 60;
+    el.speedValue.textContent = perSec.toFixed(2);
+    el.speedBadge.textContent = perSec.toFixed(2) + "/с";
+    el.speedPerMin.textContent = fmt(Math.round(safe));
+    state.history.push(safe);
+    if (state.history.length > state.maxHistory) state.history.shift();
+    el.chartHint.textContent =
+      state.history.length > 1
+        ? "последние " + state.history.length + " замеров"
+        : "График заполняется после запуска";
+    drawChart();
+  }
+
+  /* ---------------- found wallets ---------------- */
+  async function copyText(text, button) {
+    const original = button.textContent;
+    try {
+      await navigator.clipboard.writeText(text || "");
+      button.textContent = "Готово";
+    } catch {
+      button.textContent = "Ошибка";
+    }
+    setTimeout(() => {
+      button.textContent = original;
+    }, 1200);
+  }
+
+  function addressLine(label, address) {
+    const wrap = document.createElement("div");
+    wrap.className = "address-line";
+    const title = document.createElement("span");
+    title.className = "address-label";
+    title.textContent = label;
+    const row = document.createElement("div");
+    row.className = "address-row";
+    const code = document.createElement("code");
+    code.className = "address";
+    code.textContent = address || "—";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-btn copy-mini";
+    btn.textContent = "Копировать";
+    btn.addEventListener("click", () => copyText(address, btn));
+    row.append(code, btn);
+    wrap.append(title, row);
+    return wrap;
+  }
+
+  function walletCard(wallet) {
+    const card = document.createElement("div");
+    card.className = "wallet-card";
+    const top = document.createElement("div");
+    top.className = "wallet-top";
+    const version = document.createElement("span");
+    version.className = "version";
+    version.textContent = wallet.version || "wallet";
+    const status = document.createElement("span");
+    status.className = "wallet-state";
+    status.textContent = wallet.state || "проверен";
+    top.append(version, status);
+    card.append(top);
+
+    const balance = document.createElement("div");
+    balance.className = "balance";
+    balance.textContent = wallet.balanceTon || "0";
+    const unit = document.createElement("span");
+    unit.textContent = " TON";
+    balance.append(unit);
+    card.append(balance);
+    card.append(addressLine("Non-bounceable · UQ", wallet.nonBounceable));
+    card.append(addressLine("Bounceable · EQ", wallet.bounceable));
+    return card;
+  }
+
+  function addFound(data) {
+    el.foundEmpty.hidden = true;
+    const block = document.createElement("article");
+    block.className = "found-block";
+
+    const seedRow = document.createElement("div");
+    seedRow.className = "found-seed-row";
+    const seedCode = document.createElement("code");
+    seedCode.className = "found-seed";
+    seedCode.textContent = data.mnemonic || "";
+    const seedBtn = document.createElement("button");
+    seedBtn.type = "button";
+    seedBtn.className = "copy-btn";
+    seedBtn.textContent = "Копировать";
+    seedBtn.addEventListener("click", () => copyText(data.mnemonic, seedBtn));
+    seedRow.append(seedCode, seedBtn);
+    block.append(seedRow);
+
+    const grid = document.createElement("div");
+    grid.className = "wallet-grid";
+    (data.wallets || []).forEach((w) => grid.append(walletCard(w)));
+    block.append(grid);
+
+    el.autoFoundList.insertBefore(block, el.autoFoundList.firstChild);
+
+    const blocks = el.autoFoundList.querySelectorAll(".found-block");
+    if (blocks.length > 50) blocks[blocks.length - 1].remove();
+
+    state.foundLocal += 1;
+    el.foundCount.textContent = fmt(state.foundLocal);
+    el.autoFound.textContent = fmt(state.foundLocal);
+  }
+
+  function clearFound() {
+    el.autoFoundList.querySelectorAll(".found-block").forEach((b) => b.remove());
+    el.foundEmpty.hidden = false;
+    el.foundCount.textContent = "0";
+    state.foundLocal = 0;
+  }
+
+  /* ---------------- scan control ---------------- */
+  function closeStream() {
+    if (state.es) {
+      state.es.onmessage = null;
+      state.es.onerror = null;
+      state.es.close();
+      state.es = null;
+    }
+  }
+
+  function connect() {
+    closeStream();
+    const url =
+      "/api/auto/start?network=" +
+      encodeURIComponent(state.network) +
+      "&max_checks=" +
+      encodeURIComponent(state.maxChecks);
+    const es = new EventSource(url);
+    state.es = es;
+    es.onmessage = onEvent;
+    es.onerror = onStreamError;
+  }
+
+  function onEvent(event) {
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    state.reconnect = 0;
+
+    switch (data.type) {
+      case "started":
+        el.autoCurrentSeedText.textContent = "Готов...";
+        if (data.intervalMs) el.autoInterval.textContent = data.intervalMs;
+        if (typeof data.apiKey === "boolean") {
+          el.apiChip.textContent = data.apiKey ? "API: ключ" : "API: без ключа";
+        }
+        break;
+
+      case "result":
+        state.seed = data.mnemonic || "";
+        el.autoCurrentSeedText.textContent = state.seed || "—";
+        if (data.hasBalance) addFound(data);
+        break;
+
+      case "progress":
+        onProgress(data);
+        break;
+
+      case "rate_limited":
+        showStatus("Лимит запросов: пауза " + (data.backoffMs || "?") + " мс");
+        break;
+
+      case "stopped": {
+        state.running = false;
+        state.paused = false;
+        closeStream();
+        setControls("stopped");
+        el.autoCurrentSeedText.textContent = "Остановлено";
+        const reason =
+          data.reason === "range_exhausted" ? "Диапазон исчерпан" : "Сканер остановлен";
+        showStatus(
+          reason + ". Проверено " + fmt(data.checked) + ", найдено " + fmt(data.found) + ".",
+          "ok"
+        );
+        break;
+      }
+
+      case "reconnecting":
+        showStatus("Переподключение (" + data.attempt + "/" + data.max + ")...");
+        break;
+
+      case "fatal":
+        state.running = false;
+        closeStream();
+        setControls("error");
+        showStatus(data.error || "Критическая ошибка");
+        break;
+
+      case "error":
+        showStatus("Ошибка: " + (data.error || ""));
+        break;
+    }
+  }
+
+  function onProgress(d) {
+    el.autoChecked.textContent = fmt(d.checked);
+    el.autoFound.textContent = fmt(d.found);
+    el.foundCount.textContent = fmt(d.found);
+    el.totalNonce.textContent = fmt(d.total);
+    el.authErrors.textContent = fmt(d.authErrors);
+    if (typeof d.intervalMs === "number") el.autoInterval.textContent = d.intervalMs;
+    if (typeof d.elapsed === "number") el.autoElapsed.textContent = formatDuration(d.elapsed);
+    if (typeof d.rate === "number") el.avgRate.textContent = fmt(Math.round(d.rate));
+
+    const now = performance.now();
+    if (!state.paused && state.lastTs && d.checked >= state.lastChecked) {
+      const dt = (now - state.lastTs) / 1000;
+      if (dt > 0.2) {
+        const instant = ((d.checked - state.lastChecked) / dt) * 60;
+        state.smoothed = state.smoothed ? state.smoothed * 0.6 + instant * 0.4 : instant;
+      }
+    }
+    state.lastTs = now;
+    state.lastChecked = d.checked;
+
+    if (state.paused) {
+      state.smoothed = 0;
+      setSpeed(0);
+      return;
+    }
+    setSpeed(state.smoothed || d.rate || 0);
+  }
+
+  function onStreamError() {
+    closeStream();
+    if (!state.running) return;
+    if (state.reconnect < 5) {
+      state.reconnect += 1;
+      const backoff = Math.min(1000 * Math.pow(2, state.reconnect), 15000);
+      showStatus(
+        "Соединение потеряно. Переподключение (" +
+          state.reconnect +
+          "/5) через " +
+          Math.round(backoff / 1000) +
+          " с..."
+      );
+      setTimeout(() => {
+        if (state.running && !state.es) connect();
+      }, backoff);
+    } else {
+      state.running = false;
+      setControls("error");
+      showStatus("Не удалось переподключиться. Нажмите «Запустить».");
+    }
+  }
+
+  function startScan() {
+    if (state.running) return;
+    state.running = true;
+    state.paused = false;
+    state.reconnect = 0;
+    state.lastChecked = 0;
+    state.lastTs = 0;
+    state.smoothed = 0;
+    state.history = [];
+    state.seed = "";
+    clearFound();
+    el.autoChecked.textContent = "0";
+    el.autoFound.textContent = "0";
+    el.avgRate.textContent = "0";
+    el.autoElapsed.textContent = "—";
+    el.authErrors.textContent = "0";
+    el.autoCurrentSeedText.textContent = "Запуск...";
+    setSpeed(0);
+    setControls("running");
+    hideStatus();
+    connect();
+  }
+
+  async function stopScan() {
+    state.running = false;
+    state.paused = false;
+    closeStream();
+    setControls("stopped");
+    el.autoCurrentSeedText.textContent = "Остановлено";
+    try {
+      await fetch("/api/auto/stop", { method: "POST" });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function pauseScan() {
+    try {
+      await fetch("/api/auto/pause", { method: "POST" });
+    } catch {
+      /* ignore */
+    }
+    state.paused = true;
+    setControls("paused");
+    setSpeed(0);
+    showStatus("Сканер на паузе.", "ok");
+  }
+
+  async function resumeScan() {
+    try {
+      await fetch("/api/auto/resume", { method: "POST" });
+    } catch {
+      /* ignore */
+    }
+    state.paused = false;
+    state.lastTs = 0;
+    setControls("running");
+    hideStatus();
+  }
+
+  el.autoStart.addEventListener("click", startScan);
+  el.autoStop.addEventListener("click", stopScan);
+  el.autoPause.addEventListener("click", pauseScan);
+  el.autoResume.addEventListener("click", resumeScan);
+  el.copySeed.addEventListener("click", () => copyText(state.seed, el.copySeed));
+
+  /* ---------------- settings ---------------- */
+  function openModal() {
+    el.settingsModal.hidden = false;
+    document.body.classList.add("modal-open");
+    loadSettings();
+  }
+  function closeModal() {
+    el.settingsModal.hidden = true;
+    document.body.classList.remove("modal-open");
+    el.settingsStatus.hidden = true;
+  }
+
+  el.openSettings.addEventListener("click", openModal);
+  el.closeSettings.addEventListener("click", closeModal);
+  el.settingsModal.addEventListener("click", (event) => {
+    if (event.target && event.target.hasAttribute("data-close")) closeModal();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !el.settingsModal.hidden) closeModal();
+  });
+
+  function showSettingsMessage(msg, ok) {
+    el.settingsStatus.textContent = msg;
+    el.settingsStatus.className = "alert" + (ok ? " alert-success" : "");
+    el.settingsStatus.hidden = false;
+  }
+
+  function applySettings(data) {
+    el.botToken.placeholder = data.has_token ? data.bot_token : "Токен не задан";
+    el.userId.value = data.user_id || "";
+    el.notifyEnabled.checked = !!data.notify_enabled;
+    el.apiKey.placeholder = data.has_api_key ? data.api_key : "вставьте API-ключ";
+    el.scanNetwork.value = data.scan_network || "mainnet";
+    el.scanMaxChecks.value = data.scan_max_checks || "0";
+    el.serverHost.value = data.server_host || "";
+    el.serverPort.value = data.server_port || "";
+
+    state.network = data.scan_network || "mainnet";
+    state.maxChecks = data.scan_max_checks || "0";
+    el.netChip.innerHTML = '<span class="chip-dot"></span>' + state.network;
+    el.apiChip.textContent = data.has_api_key ? "API: ключ" : "API: без ключа";
+    loadServerInfo();
+  }
+
+  async function loadSettings() {
+    try {
+      const resp = await fetch("/api/settings", { headers: { "X-CSRF-Token": csrfToken } });
+      if (!resp.ok) return;
+      applySettings(await resp.json());
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function persistSettings() {
     const body = {
-      notify_enabled: notifyEnabled.checked,
-      server_host: serverHost.value.trim(),
-      server_port: serverPort.value.trim(),
+      notify_enabled: el.notifyEnabled.checked,
+      scan_network: el.scanNetwork.value,
+      scan_max_checks: el.scanMaxChecks.value.trim() || "0",
+      server_host: el.serverHost.value.trim(),
+      server_port: el.serverPort.value.trim(),
     };
-    const bv = botToken.value.trim();
-    const uv = userId.value.trim();
+    const bv = el.botToken.value.trim();
+    const uv = el.userId.value.trim();
+    const ak = el.apiKey.value.trim();
     if (bv) body.bot_token = bv;
     if (uv) body.user_id = uv;
+    if (ak) body.api_key = ak;
+
     const resp = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
       body: JSON.stringify(body),
     });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "Ошибка");
-    botToken.value = "";
-    botToken.placeholder = data.has_token ? data.bot_token : "Токен не задан";
-    userId.value = data.user_id || "";
-    showSettingsSuccess("Сохранено. Перезапустите приложение, чтобы применить IP и порт.");
-    loadServerInfo();
-  } catch (err) {
-    showSettingsError(err instanceof Error ? err.message : "Ошибка");
-  } finally {
-    saveSettings.disabled = false;
-    saveSettings.querySelector(".button-label").textContent = "Сохранить настройки";
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "Не удалось сохранить");
+    return data;
   }
-});
 
-function showSettingsError(msg) {
-  settingsStatus.textContent = msg;
-  settingsStatus.className = "alert";
-  settingsStatus.hidden = false;
-}
-
-function showSettingsSuccess(msg) {
-  settingsStatus.textContent = msg;
-  settingsStatus.className = "alert alert-success";
-  settingsStatus.hidden = false;
-}
-
-async function loadSettings() {
-  try {
-    const resp = await fetch("/api/settings", {
-      headers: { "X-CSRF-Token": csrfToken },
-    });
-    if (!resp.ok) return;
-    const data = await resp.json();
-    botToken.placeholder = data.has_token ? data.bot_token : "Токен не задан";
-    userId.value = data.user_id || "";
-    notifyEnabled.checked = data.notify_enabled;
-    serverHost.value = data.server_host || "";
-    serverPort.value = data.server_port || "";
-  } catch {
-    /* ignore */
-  }
-  loadServerInfo();
-}
-
-async function loadServerInfo() {
-  try {
-    const resp = await fetch("/api/server");
-    if (!resp.ok) return;
-    const data = await resp.json();
-    const lines = [`Слушает: ${data.host}:${data.port}`];
-    if (data.addresses && data.addresses.length) {
-      lines.push(`С телефона: ${data.addresses.map((a) => `http://${a}:${data.port}`).join("  ·  ")}`);
-    }
-    if (data.port_free === false) {
-      lines.push("Порт сейчас занят — выберите другой.");
-    }
-    serverAddress.textContent = lines.join("\n");
-    serverAddress.hidden = false;
-  } catch {
-    /* ignore */
-  }
-}
-
-findPort.addEventListener("click", async () => {
-  portStatus.textContent = "Ищем свободный порт…";
-  try {
-    const resp = await fetch("/api/server/free_port?start=10000&end=65535");
-    const data = await resp.json();
-    if (!resp.ok || !data.port) throw new Error(data.error || "Свободный порт не найден");
-    serverPort.value = data.port;
-    portStatus.textContent = `Свободный порт: ${data.port}. Не забудьте сохранить и перезапустить.`;
-  } catch (err) {
-    portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
-  }
-});
-
-checkPort.addEventListener("click", async () => {
-  const value = serverPort.value.trim();
-  if (!value) {
-    portStatus.textContent = "Сначала укажите порт.";
-    return;
-  }
-  portStatus.textContent = "Проверяем порт…";
-  try {
-    const resp = await fetch(`/api/server/check_port?port=${encodeURIComponent(value)}`);
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "Ошибка");
-    portStatus.textContent = data.free
-      ? `Порт ${data.port} свободен.`
-      : `Порт ${data.port} занят — выберите другой.`;
-  } catch (err) {
-    portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
-  }
-});
-
-function textElement(tag, className, value) {
-  const element = document.createElement(tag);
-  element.className = className;
-  element.textContent = value;
-  return element;
-}
-
-function addressBlock(label, address, secondary = false) {
-  const block = document.createElement("div");
-  if (secondary) block.className = "secondary-address";
-  block.append(textElement("div", "address-label", label));
-  const row = document.createElement("div");
-  row.className = "address-row";
-  row.append(textElement("code", "address", address));
-  const copy = textElement("button", "copy-button", "Копировать");
-  copy.type = "button";
-  copy.addEventListener("click", async () => {
+  el.settingsForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    el.settingsStatus.hidden = true;
+    el.saveSettings.disabled = true;
+    const label = el.saveSettings.textContent;
+    el.saveSettings.textContent = "Сохранение…";
     try {
-      await navigator.clipboard.writeText(address);
-      copy.textContent = "Готово";
-      window.setTimeout(() => { copy.textContent = "Копировать"; }, 1200);
-    } catch {
-      copy.textContent = "Ошибка";
-      window.setTimeout(() => { copy.textContent = "Копировать"; }, 1200);
+      const data = await persistSettings();
+      el.botToken.value = "";
+      el.apiKey.value = "";
+      applySettings(data);
+      showSettingsMessage(
+        "Сохранено. Сеть и лимит применятся при следующем запуске, IP и порт — после перезапуска.",
+        true
+      );
+    } catch (err) {
+      showSettingsMessage(err instanceof Error ? err.message : "Ошибка", false);
+    } finally {
+      el.saveSettings.disabled = false;
+      el.saveSettings.textContent = label;
     }
   });
-  row.append(copy);
-  block.append(row);
-  return block;
-}
 
-const autoStart = document.querySelector("#autoStart");
-const autoPause = document.querySelector("#autoPause");
-const autoResume = document.querySelector("#autoResume");
-const autoStop = document.querySelector("#autoStop");
-const autoChecked = document.querySelector("#autoChecked");
-const autoFound = document.querySelector("#autoFound");
-const autoRate = document.querySelector("#autoRate");
-const autoInterval = document.querySelector("#autoInterval");
-const autoElapsed = document.querySelector("#autoElapsed");
-const autoStatus = document.querySelector("#autoStatus");
-const autoFoundList = document.querySelector("#autoFoundList");
-const autoCurrentSeed = document.querySelector("#autoCurrentSeed");
-const autoCurrentSeedText = document.querySelector("#autoCurrentSeedText");
-
-const MAX_FOUND_DOM = 50;
-
-function formatElapsed(seconds) {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  if (h > 0) return `${h}ч ${m}м`;
-  if (m > 0) return `${m}м ${s}с`;
-  return `${s}с`;
-}
-
-let autoEventSource = null;
-let autoRunning = false;
-let autoReconnectAttempts = 0;
-const MAX_RECONNECT = 5;
-
-function autoShowStatus(msg, isError = false) {
-  autoStatus.textContent = msg;
-  autoStatus.className = "alert" + (isError ? "" : " alert-success");
-  autoStatus.hidden = false;
-}
-
-function autoHideStatus() {
-  autoStatus.hidden = true;
-}
-
-function autoAddFound(data) {
-  autoFoundList.hidden = false;
-
-  const block = document.createElement("div");
-  block.className = "auto-found-block";
-
-  const seedRow = document.createElement("div");
-  seedRow.className = "auto-seed-row";
-  const seedCode = document.createElement("code");
-  seedCode.className = "auto-seed";
-  seedCode.textContent = data.mnemonic || "—";
-  const copySeed = document.createElement("button");
-  copySeed.type = "button";
-  copySeed.className = "copy-button";
-  copySeed.textContent = "Копировать";
-  copySeed.addEventListener("click", async () => {
+  el.testTelegram.addEventListener("click", async () => {
+    el.testTelegram.disabled = true;
+    const label = el.testTelegram.textContent;
+    el.testTelegram.textContent = "Отправка…";
     try {
-      await navigator.clipboard.writeText(data.mnemonic || "");
-      copySeed.textContent = "Готово";
-      window.setTimeout(() => { copySeed.textContent = "Копировать"; }, 1200);
-    } catch {
-      copySeed.textContent = "Ошибка";
-      window.setTimeout(() => { copySeed.textContent = "Копировать"; }, 1200);
+      await persistSettings();
+      const resp = await fetch("/api/telegram/test", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || "Ошибка Telegram");
+      showSettingsMessage(data.message || "Тестовое сообщение отправлено.", true);
+    } catch (err) {
+      showSettingsMessage(err instanceof Error ? err.message : "Ошибка", false);
+    } finally {
+      el.testTelegram.disabled = false;
+      el.testTelegram.textContent = label;
     }
   });
-  seedRow.append(seedCode, copySeed);
 
-  const grid = document.createElement("div");
-  grid.className = "wallet-grid auto-found-grid";
-  data.wallets.forEach((w) => {
-    const card = document.createElement("article");
-    card.className = "wallet-card";
-    const top = document.createElement("div");
-    top.className = "wallet-top";
-    top.append(textElement("span", "version", w.version));
-    top.append(textElement("span", "state", w.state || "проверен"));
-    card.append(top);
-    const bal = textElement("div", "balance", w.balanceTon || "0");
-    bal.append(textElement("span", "", " TON"));
-    card.append(bal);
-    card.append(addressBlock("Non-bounceable · UQ", w.nonBounceable));
-    card.append(addressBlock("Bounceable · EQ", w.bounceable, true));
-    grid.appendChild(card);
-  });
-
-  block.append(seedRow, grid);
-  autoFoundList.insertBefore(block, autoFoundList.querySelector(".auto-found-block"));
-
-  const blocks = autoFoundList.querySelectorAll(".auto-found-block");
-  if (blocks.length > MAX_FOUND_DOM) {
-    blocks[blocks.length - 1].remove();
-  }
-}
-
-function connectSSE() {
-  autoEventSource = new EventSource(`/api/auto/start?network=mainnet&max_checks=0`);
-
-  autoEventSource.onmessage = (event) => {
-    autoReconnectAttempts = 0;
+  /* ---------------- server ---------------- */
+  async function loadServerInfo() {
     try {
-      const data = JSON.parse(event.data);
-      if (data.type === "progress" || data.type === "result") {
-        autoRestartsLeft = MAX_AUTO_RESTARTS;
+      const resp = await fetch("/api/server");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const lines = ["Активно: " + data.host + ":" + data.port];
+      if (data.addresses && data.addresses.length) {
+        lines.push(
+          "С телефона: " + data.addresses.map((a) => "http://" + a + ":" + data.port).join("  ·  ")
+        );
       }
-      if (data.type === "started") {
-        autoCurrentSeedText.textContent = "Готов...";
-      } else if (data.type === "result") {
-        autoCurrentSeedText.textContent = data.mnemonic || "";
-        if (data.hasBalance) {
-          autoAddFound(data);
+      if (data.port_free === false) lines.push("Порт сейчас занят — выберите другой.");
+      el.serverAddress.textContent = lines.join("\n");
+      el.serverAddress.hidden = false;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  el.findPort.addEventListener("click", async () => {
+    el.portStatus.textContent = "Ищем свободный порт…";
+    try {
+      const resp = await fetch("/api/server/free_port?start=10000&end=65535");
+      const data = await resp.json();
+      if (!resp.ok || !data.port) throw new Error(data.error || "Свободный порт не найден");
+      el.serverPort.value = data.port;
+      el.portStatus.textContent = "Свободный порт: " + data.port + ". Сохраните и перезапустите.";
+    } catch (err) {
+      el.portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
+    }
+  });
+
+  el.checkPort.addEventListener("click", async () => {
+    const value = el.serverPort.value.trim();
+    if (!value) {
+      el.portStatus.textContent = "Сначала укажите порт.";
+      return;
+    }
+    el.portStatus.textContent = "Проверяем порт…";
+    try {
+      const resp = await fetch("/api/server/check_port?port=" + encodeURIComponent(value));
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Ошибка");
+      el.portStatus.textContent = data.free
+        ? "Порт " + data.port + " свободен."
+        : "Порт " + data.port + " занят — выберите другой.";
+    } catch (err) {
+      el.portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
+    }
+  });
+
+  /* ---------------- boot ---------------- */
+  window.addEventListener("resize", drawChart);
+
+  async function boot() {
+    setControls("idle");
+    drawChart();
+    await loadSettings();
+    try {
+      const resp = await fetch("/health");
+      if (resp.ok) {
+        const data = await resp.json();
+        if (!data.auto_bridge) {
+          showStatus("Модуль сканера не собран (dist/auto-bridge.js). Выполните npm run build.");
         }
-      } else if (data.type === "progress") {
-        autoChecked.textContent = data.checked;
-        autoFound.textContent = data.found;
-        autoRate.textContent = typeof data.rate === "number" ? data.rate.toFixed(1) : data.rate;
-        if (data.intervalMs) autoInterval.textContent = data.intervalMs;
-        if (typeof data.elapsed === "number") autoElapsed.textContent = formatElapsed(data.elapsed);
-        if (data.authErrors > 0) {
-          autoShowStatus(`Ошибки API: ${data.authErrors} — неверный или отсутствующий API-ключ`, true);
-        }
-      } else if (data.type === "paused") {
-        autoPause.hidden = true;
-        autoResume.hidden = false;
-        autoShowStatus("Пауза.", true);
-      } else if (data.type === "rate_limited") {
-        autoShowStatus(`Лимит запросов: ожидание ${data.backoffMs} мс...`, true);
-      } else if (data.type === "stopped") {
-        autoChecked.textContent = data.checked;
-        autoFound.textContent = data.found;
-        autoRunning = false;
-        autoStart.hidden = false;
-        autoPause.hidden = true;
-        autoResume.hidden = true;
-        autoStop.hidden = true;
-        if (data.reason === "range_exhausted") {
-          autoCurrentSeedText.textContent = "Диапазон исчерпан";
-          autoShowStatus(`Диапазон исчерпан. Проверено ${data.checked}, найдено ${data.found}.`);
-        } else {
-          autoCurrentSeedText.textContent = "Остановлено";
-          autoShowStatus(`Сканер остановлен. Проверено ${data.checked}, найдено ${data.found}.`);
-        }
-      } else if (data.type === "reconnecting") {
-        autoCurrentSeedText.textContent = `Переподключение (${data.attempt}/${data.max})...`;
-      } else if (data.type === "fatal" || data.type === "error") {
-        autoCurrentSeedText.textContent = "Ошибка";
-        autoPause.hidden = true;
-        autoResume.hidden = true;
-        autoShowStatus(data.error || "Произошла ошибка.", true);
-        autoRunning = false;
-        autoRestartAfterDelay();
       }
     } catch {
       /* ignore */
     }
-  };
-
-  autoEventSource.onerror = () => {
-    if (autoEventSource) {
-      autoEventSource.onmessage = null;
-      autoEventSource.onerror = null;
-      autoEventSource.close();
-      autoEventSource = null;
-    }
-    if (autoRunning && autoReconnectAttempts < MAX_RECONNECT) {
-      autoReconnectAttempts++;
-      const backoff = Math.min(1000 * Math.pow(2, autoReconnectAttempts), 15000);
-      autoCurrentSeedText.textContent = `Переподключение (${autoReconnectAttempts}/${MAX_RECONNECT})...`;
-      setTimeout(connectSSE, backoff);
-    } else if (autoRunning) {
-      autoRunning = false;
-      autoShowStatus("Соединение потеряно. Переподключение...", true);
-      autoRestartAfterDelay();
-    }
-  };
-}
-
-function startAutoScan() {
-  if (autoRunning) return;
-  autoHideStatus();
-  autoReconnectAttempts = 0;
-  autoRunning = true;
-  autoStart.hidden = true;
-  autoPause.hidden = false;
-  autoResume.hidden = true;
-  autoStop.hidden = false;
-  connectSSE();
-}
-
-function stopAutoScan() {
-  if (autoEventSource) {
-    autoEventSource.onmessage = null;
-    autoEventSource.onerror = null;
-    autoEventSource.close();
-    autoEventSource = null;
   }
-  if (autoRestartTimer) {
-    clearTimeout(autoRestartTimer);
-    autoRestartTimer = null;
-  }
-  autoRestartsLeft = MAX_AUTO_RESTARTS;
-  fetch("/api/auto/stop", { method: "POST" }).catch(() => {});
-  autoRunning = false;
-  autoStart.hidden = false;
-  autoPause.hidden = true;
-  autoResume.hidden = true;
-  autoStop.hidden = true;
-  autoCurrentSeedText.textContent = "Остановлено";
-}
 
-autoPause.addEventListener("click", () => {
-  fetch("/api/auto/pause", { method: "POST" }).catch(() => {});
-});
-
-autoResume.addEventListener("click", () => {
-  fetch("/api/auto/resume", { method: "POST" }).catch(() => {});
-  autoPause.hidden = false;
-  autoResume.hidden = true;
-  autoHideStatus();
-});
-
-autoStop.addEventListener("click", stopAutoScan);
-autoStart.addEventListener("click", startAutoScan);
-
-let autoRestartTimer = null;
-const AUTO_RESTART_DELAY = 5000;
-const MAX_AUTO_RESTARTS = 10;
-let autoRestartsLeft = MAX_AUTO_RESTARTS;
-
-function autoRestartAfterDelay() {
-  if (autoRestartTimer) return;
-  if (autoRestartsLeft <= 0) return;
-  autoRestartsLeft--;
-  autoRestartTimer = window.setTimeout(() => {
-    autoRestartTimer = null;
-    if (!autoRunning) {
-      autoShowStatus(`Автоматический перезапуск... (${MAX_AUTO_RESTARTS - autoRestartsLeft}/${MAX_AUTO_RESTARTS})`, true);
-      startAutoScan();
-    }
-  }, AUTO_RESTART_DELAY);
-}
-
-async function boot() {
-  try {
-    const resp = await fetch("/health", { method: "GET" });
-    if (!resp.ok) return;
-    const data = await resp.json();
-    if (!data.auto_bridge) return;
-  } catch {
-    return;
-  }
-  startAutoScan();
-  setInterval(() => {
-    fetch("/health", { method: "GET" }).catch(() => {});
-  }, 25 * 60 * 1000);
-}
-
-boot();
+  boot();
+})();

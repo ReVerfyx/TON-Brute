@@ -185,6 +185,10 @@ def create_app(testing: bool = False) -> Flask:
             "has_token": bool(data.get("bot_token", "")),
             "server_host": data.get("server_host", ""),
             "server_port": data.get("server_port", ""),
+            "api_key": _mask_token(data.get("api_key", "")),
+            "has_api_key": bool(data.get("api_key", "")),
+            "scan_network": data.get("scan_network", "mainnet"),
+            "scan_max_checks": data.get("scan_max_checks", "0"),
             "active_host": host,
             "active_port": port,
         })
@@ -208,11 +212,28 @@ def create_app(testing: bool = False) -> Flask:
         notify_enabled = payload.get("notify_enabled", False)
         server_host = payload.get("server_host", None)
         server_port = payload.get("server_port", None)
+        api_key = payload.get("api_key", None)
+        scan_network = payload.get("scan_network", None)
+        scan_max_checks = payload.get("scan_max_checks", None)
 
         if not isinstance(bot_token, str) or not isinstance(user_id, str):
             return _error("Неверное значение.", 400)
         if not isinstance(notify_enabled, bool):
             return _error("notify_enabled должно быть boolean.", 400)
+
+        if api_key is not None and not isinstance(api_key, str):
+            return _error("Неверный API-ключ.", 400)
+
+        if scan_network is not None and scan_network not in {"mainnet", "testnet"}:
+            return _error("Неверная сеть сканера.", 400)
+
+        if scan_max_checks is not None:
+            try:
+                parsed_max = int(str(scan_max_checks).strip() or "0")
+            except (TypeError, ValueError):
+                return _error("Неверный лимит проверок.", 400)
+            if parsed_max < 0:
+                return _error("Лимит проверок не может быть отрицательным.", 400)
 
         if server_host is not None:
             if not isinstance(server_host, str) or not HOST_RE.match(server_host.strip()):
@@ -238,6 +259,12 @@ def create_app(testing: bool = False) -> Flask:
             current["server_host"] = server_host.strip()
         if server_port is not None:
             current["server_port"] = str(server_port).strip()
+        if api_key is not None and api_key.strip():
+            current["api_key"] = api_key.strip()
+        if scan_network is not None:
+            current["scan_network"] = scan_network
+        if scan_max_checks is not None:
+            current["scan_max_checks"] = str(int(str(scan_max_checks).strip() or "0"))
         _save_settings(current)
 
         host, port = _server_config(current)
@@ -248,6 +275,10 @@ def create_app(testing: bool = False) -> Flask:
             "has_token": bool(current.get("bot_token", "")),
             "server_host": current.get("server_host", ""),
             "server_port": current.get("server_port", ""),
+            "api_key": _mask_token(current.get("api_key", "")),
+            "has_api_key": bool(current.get("api_key", "")),
+            "scan_network": current.get("scan_network", "mainnet"),
+            "scan_max_checks": current.get("scan_max_checks", "0"),
             "active_host": host,
             "active_port": port,
         })
@@ -427,6 +458,37 @@ def create_app(testing: bool = False) -> Flask:
                 return jsonify({"status": "error", "error": "stdin процесса закрыт."})
         return jsonify({"status": "resumed"})
 
+    @app.post("/api/telegram/test")
+    def telegram_test():
+        expected_token = session.get("csrf_token")
+        supplied_token = request.headers.get("X-CSRF-Token")
+        if not expected_token or not secrets.compare_digest(expected_token, supplied_token or ""):
+            return _error("Сессия устарела. Обновите страницу.", 403)
+
+        data = _load_settings()
+        token = data.get("bot_token", "").strip()
+        user_id = data.get("user_id", "").strip()
+        if not token or not user_id:
+            return _error("Сначала укажите токен бота и User ID.", 400)
+
+        try:
+            resp = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={
+                    "chat_id": user_id,
+                    "text": "✅ <b>TONfinder</b>\nТестовое сообщение. Уведомления работают.",
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                },
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            return _error(f"Ошибка соединения с Telegram: {e}", 502)
+
+        if resp.ok:
+            return jsonify({"ok": True, "message": "Тестовое сообщение отправлено."})
+        return _error(f"Telegram ответил ошибкой {resp.status_code}.", 400)
+
     @app.errorhandler(413)
     def too_large(_error_value):
         return _error("Размер запроса слишком велик.", 413)
@@ -548,6 +610,8 @@ def _load_settings() -> dict[str, Any]:
         "api_key": "",
         "server_host": "",
         "server_port": "",
+        "scan_network": "mainnet",
+        "scan_max_checks": "0",
     }
     env_bot = os.environ.get("BOT_TOKEN", "")
     env_user = os.environ.get("USER_ID", "")
@@ -562,6 +626,8 @@ def _load_settings() -> dict[str, Any]:
             "api_key": env_api,
             "server_host": os.environ.get("TONFINDER_HOST", ""),
             "server_port": os.environ.get("TONFINDER_PORT", ""),
+            "scan_network": os.environ.get("TONFINDER_NETWORK", "mainnet"),
+            "scan_max_checks": os.environ.get("TONFINDER_MAX_CHECKS", "0"),
         }
 
     if not SETTINGS_PATH.exists():

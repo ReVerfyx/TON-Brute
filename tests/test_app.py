@@ -121,3 +121,54 @@ def test_settings_rejects_bad_server_host():
         headers=headers,
     )
     assert response.status_code == 400
+
+
+def test_settings_saves_scan_and_api_key():
+    from pathlib import Path
+
+    settings_path = Path("settings.json")
+    existed = settings_path.exists()
+    backup = settings_path.read_bytes() if existed else None
+    try:
+        client, headers = csrf_client()
+        response = client.post(
+            "/api/settings",
+            json={
+                "notify_enabled": False,
+                "scan_network": "testnet",
+                "scan_max_checks": "500",
+                "api_key": "test-api-key-123456",
+            },
+            headers=headers,
+        )
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body["scan_network"] == "testnet"
+        assert body["scan_max_checks"] == "500"
+        assert body["has_api_key"] is True
+        assert "test-api-key-123456" not in response.get_data(as_text=True)
+
+        reloaded = client.get("/api/settings").get_json()
+        assert reloaded["scan_network"] == "testnet"
+        assert reloaded["has_api_key"] is True
+    finally:
+        if backup is None:
+            settings_path.unlink(missing_ok=True)
+        else:
+            settings_path.write_bytes(backup)
+
+
+def test_settings_rejects_bad_scan_network():
+    client, headers = csrf_client()
+    response = client.post(
+        "/api/settings",
+        json={"notify_enabled": False, "scan_network": "devnet"},
+        headers=headers,
+    )
+    assert response.status_code == 400
+
+
+def test_telegram_test_requires_session():
+    client = create_app(testing=True).test_client()
+    response = client.post("/api/telegram/test")
+    assert response.status_code == 403

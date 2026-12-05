@@ -5,136 +5,215 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <title>TONfinder — Авто-сканер</title>
+  <title>TONfinder — авто-сканер</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700;750;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
   <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
-  <div class="ambient ambient-one"></div>
-  <div class="ambient ambient-two"></div>
+  <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-b" aria-hidden="true"></div>
+  <div class="bg-grid" aria-hidden="true"></div>
 
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Главная страница TONfinder">
+    <a class="brand" href="/" aria-label="TONfinder — главная">
       <span class="brand-mark" aria-hidden="true">T</span>
-      <span>TONfinder</span>
+      <span class="brand-text">
+        <strong>TONfinder</strong>
+        <small>auto scanner</small>
+      </span>
     </a>
-    <div class="topbar-actions">
+    <div class="topbar-right">
+      <span class="chip" id="netChip"><span class="chip-dot"></span>mainnet</span>
+      <span class="chip chip-muted" id="apiChip">API: —</span>
       <button class="icon-button" id="openSettings" type="button" aria-label="Настройки">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
-      <div class="local-badge"><span class="status-dot"></span> Локальный запуск</div>
     </div>
   </header>
 
   <main class="shell">
-    <section class="auto-scanner">
-      <div class="auto-header">
-        <p class="step">АВТОМАТИЧЕСКИЙ СКАНЕР</p>
-        <h2>Автоматическая проверка 24-словных мнемоник</h2>
-      </div>
+    <section class="hero">
+      <div class="hero-main">
+        <p class="eyebrow">Автоматический сканер TON</p>
+        <h1>Скорость, статистика и уведомления <span class="grad">в реальном времени</span></h1>
+        <p class="lede">Сканер генерирует 24-словные мнемоники, выводит адреса V3R2 · V4R2 · V5R1 и проверяет баланс. Управляйте с телефона или ПК.</p>
 
-      <div class="auto-controls">
-        <div class="auto-stats">
-          <div class="stat"><span class="stat-value" id="autoChecked">0</span><span class="stat-label">Проверено</span></div>
-          <div class="stat"><span class="stat-value" id="autoFound">0</span><span class="stat-label">Найдено</span></div>
-          <div class="stat"><span class="stat-value" id="autoRate">0</span><span class="stat-label">/мин</span></div>
-          <div class="stat"><span class="stat-value" id="autoElapsed">—</span><span class="stat-label">время</span></div>
-          <div class="stat"><span class="stat-value" id="autoInterval">—</span><span class="stat-label">мс</span></div>
+        <div class="controls">
+          <button class="btn btn-primary" id="autoStart" type="button" hidden><span class="btn-ico">▶</span>Запустить</button>
+          <button class="btn btn-ghost" id="autoPause" type="button" hidden><span class="btn-ico">❚❚</span>Пауза</button>
+          <button class="btn btn-ghost" id="autoResume" type="button" hidden><span class="btn-ico">▶</span>Продолжить</button>
+          <button class="btn btn-danger" id="autoStop" type="button" hidden><span class="btn-ico">■</span>Остановить</button>
+          <span class="state-pill state-idle" id="autoState"><span class="state-dot"></span><span id="autoStateText">Ожидание</span></span>
         </div>
-        <div class="auto-controls-right">
-          <div class="auto-buttons">
-            <button class="primary-button" id="autoStart" type="button" hidden>
-              <span class="button-label">Запустить</span>
-              <span class="button-arrow" aria-hidden="true">▶</span>
-            </button>
-            <button class="primary-button" id="autoPause" type="button" hidden>
-              <span class="button-label">Пауза</span>
-              <span class="button-arrow" aria-hidden="true">⏸</span>
-            </button>
-            <button class="primary-button" id="autoResume" type="button" hidden>
-              <span class="button-label">Продолжить</span>
-              <span class="button-arrow" aria-hidden="true">▶</span>
-            </button>
-            <button class="primary-button danger-button" id="autoStop" type="button" hidden>
-              <span class="button-label">Остановить</span>
-              <span class="button-arrow" aria-hidden="true">■</span>
-            </button>
-          </div>
+
+        <div id="autoStatus" class="alert" role="status" hidden></div>
+      </div>
+
+      <div class="speed-card">
+        <div class="speed-head">
+          <span class="speed-title">Скорость проверки</span>
+          <span class="speed-badge" id="speedBadge">0.00/с</span>
         </div>
+        <div class="speed-row">
+          <div class="speed-value" id="speedValue">0.00</div>
+          <div class="speed-unit">проверок<br>в секунду</div>
+        </div>
+        <div class="speed-meta">
+          <span>≈ <b id="speedPerMin">0</b> мнемоник/мин</span>
+          <span>интервал <b id="autoInterval">—</b> мс</span>
+        </div>
+        <canvas id="speedChart" class="speed-chart" height="96"></canvas>
+        <div class="speed-foot"><span id="chartHint">График заполняется после запуска</span></div>
       </div>
+    </section>
 
-      <div id="autoCurrentSeed" class="auto-current-seed">
-        <span class="auto-current-label">Seed:</span>
-        <code id="autoCurrentSeedText" class="auto-seed-current">Запуск...</code>
+    <section class="stats">
+      <article class="stat-card">
+        <span class="stat-label">Проверено</span>
+        <span class="stat-num" id="autoChecked">0</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Найдено</span>
+        <span class="stat-num accent" id="autoFound">0</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Средняя скорость</span>
+        <span class="stat-num" id="avgRate">0</span>
+        <span class="stat-unit">мнемоник/мин</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Время работы</span>
+        <span class="stat-num" id="autoElapsed">—</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Всего сгенерировано</span>
+        <span class="stat-num" id="totalNonce">0</span>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Ошибки API</span>
+        <span class="stat-num" id="authErrors">0</span>
+      </article>
+    </section>
+
+    <section class="panel live-panel">
+      <div class="panel-head">
+        <h2>Текущая проверка</h2>
+        <span class="panel-sub" id="liveMode">готова к запуску</span>
       </div>
+      <div class="seed-box">
+        <code class="seed-text" id="autoCurrentSeedText">Запуск...</code>
+        <button class="copy-btn" id="copySeed" type="button">Копировать</button>
+      </div>
+    </section>
 
-      <div id="autoStatus" class="alert" role="status" hidden></div>
-
-      <div id="autoFoundList" class="auto-found-list" hidden>
-        <p class="step" style="margin-bottom:16px">НАЙДЕННЫЕ КОШЕЛЬКИ</p>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Найденные кошельки <span class="count-badge" id="foundCount">0</span></h2>
+        <span class="panel-sub">сохраняются в found_wallets.txt</span>
+      </div>
+      <div class="found-list" id="autoFoundList">
+        <div class="empty-state" id="foundEmpty">
+          <div class="empty-ico" aria-hidden="true">◇</div>
+          <p>Пока ничего не найдено</p>
+          <span>Кошельки с балансом появятся здесь.</span>
+        </div>
       </div>
     </section>
   </main>
 
-  <div id="settingsModal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Настройки" hidden>
-    <div class="modal-backdrop"></div>
-    <div class="modal-panel">
-      <div class="modal-heading">
-        <h2>Настройки</h2>
+  <footer class="foot">
+    <span>TONfinder · авто-сканер</span>
+    <span>Данные обрабатываются на вашем сервере</span>
+  </footer>
+
+  <div id="settingsModal" class="modal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">Конфигурация</p>
+          <h2 id="settingsTitle">Настройки</h2>
+        </div>
         <button class="icon-button" id="closeSettings" type="button" aria-label="Закрыть">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
-      <form id="settingsForm">
-        <div class="setting-group-title">Telegram</div>
-        <div class="setting-field">
-          <label for="botToken">Токен бота</label>
-          <input id="botToken" name="bot_token" type="password" placeholder="1234567890:ABC-DEF1234ghIkl-zyx57W2v1u123ew11" autocomplete="off">
-          <small>Токен Telegram-бота из @BotFather</small>
-        </div>
-        <div class="setting-field">
-          <label for="userId">Telegram User ID</label>
-          <input id="userId" name="user_id" type="text" placeholder="123456789" autocomplete="off">
-          <small>Кому отправлять уведомления</small>
-        </div>
-        <label class="switch-row setting-switch">
-          <span><strong>Уведомления</strong><small>Отправлять в Telegram, если баланс &gt; 0</small></span>
-          <input id="notifyEnabled" type="checkbox" role="switch">
-          <span class="switch" aria-hidden="true"></span>
-        </label>
 
-        <div class="setting-group-title">Сервер</div>
-        <div class="setting-field">
-          <label for="serverHost">IP сервера (host)</label>
-          <input id="serverHost" name="server_host" type="text" placeholder="0.0.0.0" autocomplete="off" spellcheck="false">
-          <small>Интерфейс, на котором слушает приложение. 0.0.0.0 — все интерфейсы, 127.0.0.1 — только этот ПК</small>
-        </div>
-        <div class="setting-field">
-          <label for="serverPort">Порт сервера</label>
-          <div class="port-row">
-            <input id="serverPort" name="server_port" type="number" min="1" max="65535" placeholder="5000" autocomplete="off">
-            <button class="secondary-button" id="findPort" type="button">Свободный порт</button>
-            <button class="secondary-button" id="checkPort" type="button">Проверить</button>
+      <form id="settingsForm" class="settings-form">
+        <section class="settings-section">
+          <h3><span class="sec-ico">⚡</span>Сканер</h3>
+          <div class="field-row">
+            <div class="field">
+              <label for="scanNetwork">Сеть</label>
+              <select id="scanNetwork">
+                <option value="mainnet">mainnet</option>
+                <option value="testnet">testnet</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="scanMaxChecks">Лимит проверок</label>
+              <input id="scanMaxChecks" type="number" min="0" step="1" placeholder="0 — без лимита">
+            </div>
           </div>
-          <small id="portStatus">Популярные порты часто заняты. Нажмите «Свободный порт» — выберем незанятый.</small>
-        </div>
-        <div class="server-address" id="serverAddress" hidden></div>
+          <div class="field">
+            <label for="apiKey">TON Center API-ключ <span class="opt">ускоряет проверку</span></label>
+            <input id="apiKey" type="password" placeholder="вставьте API-ключ" autocomplete="off">
+            <small>С ключом интервал меньше. Ключ выдаётся на toncenter.com</small>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3><span class="sec-ico">✈</span>Telegram-бот</h3>
+          <div class="field">
+            <label for="botToken">Токен бота</label>
+            <input id="botToken" type="password" placeholder="1234567890:ABC..." autocomplete="off">
+            <small>Получите токен у @BotFather</small>
+          </div>
+          <div class="field">
+            <label for="userId">User ID</label>
+            <input id="userId" type="text" placeholder="123456789" autocomplete="off">
+            <small>Свой ID можно узнать у @userinfobot</small>
+          </div>
+          <div class="switch-row">
+            <div class="switch-copy">
+              <strong>Уведомления</strong>
+              <small>Сообщение, когда баланс больше нуля</small>
+            </div>
+            <label class="switch">
+              <input id="notifyEnabled" type="checkbox">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="testTelegram">Отправить тестовое сообщение</button>
+        </section>
+
+        <section class="settings-section">
+          <h3><span class="sec-ico">◍</span>Сервер</h3>
+          <div class="field">
+            <label for="serverHost">IP сервера (host)</label>
+            <input id="serverHost" type="text" placeholder="0.0.0.0" autocomplete="off" spellcheck="false">
+            <small><b>0.0.0.0</b> — доступ по сети и с телефона, <b>127.0.0.1</b> — только этот ПК</small>
+          </div>
+          <div class="field">
+            <label for="serverPort">Порт</label>
+            <div class="port-row">
+              <input id="serverPort" type="number" min="1" max="65535" placeholder="5000" autocomplete="off">
+              <button type="button" class="btn btn-ghost btn-sm" id="findPort">Свободный</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="checkPort">Проверить</button>
+            </div>
+            <small id="portStatus">Популярные порты могут быть заняты — нажмите «Свободный».</small>
+          </div>
+          <div class="server-address" id="serverAddress" hidden></div>
+          <p class="hint-note">После смены IP или порта перезапустите приложение.</p>
+        </section>
 
         <div id="settingsStatus" class="alert" role="alert" hidden></div>
-        <button class="primary-button" id="saveSettings" type="submit">
-          <span class="button-label">Сохранить настройки</span>
-          <span class="button-arrow" aria-hidden="true">→</span>
-        </button>
+        <button class="btn btn-primary btn-block" id="saveSettings" type="submit">Сохранить настройки</button>
       </form>
     </div>
   </div>
-
-  <footer>
-    <span>TONfinder · Авто-сканер</span>
-    <span>Все данные обрабатываются на вашем сервере</span>
-  </footer>
 </body>
 </html>
