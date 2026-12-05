@@ -2,7 +2,7 @@
   "name": "tonfinder-safe-recovery",
   "version": "1.0.0",
   "private": true,
-  "description": "Read-only TON wallet recovery checker for a user-owned mnemonic",
+  "description": "Проверка восстановления TON-кошелька (только чтение) для мнемоники владельца",
   "type": "module",
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",

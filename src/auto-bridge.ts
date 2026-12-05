@@ -242,7 +242,7 @@ async function main(): Promise<void> {
       } catch (err) {
         consecutiveGood = 0;
         intervalMs = Math.min(Math.floor(intervalMs * 1.5), MAX_INTERVAL);
-        const msg = err instanceof Error ? err.message : "Noma'lum xato";
+        const msg = err instanceof Error ? err.message : "Неизвестная ошибка";
         output({ type: "error", error: msg });
       }
     }
@@ -256,13 +256,13 @@ async function main(): Promise<void> {
     type: "stopped",
     checked,
     found,
-    reason: checked >= maxChecks ? "range_tugadi" : "to'xtatildi",
+    reason: checked >= maxChecks ? "range_exhausted" : "stopped",
   });
 }
 
 main().catch((err: unknown) => {
   rl.close();
-  const msg = err instanceof Error ? err.message : "Noma'lum xato";
+  const msg = err instanceof Error ? err.message : "Неизвестная ошибка";
   output({ type: "fatal", error: msg });
   process.exitCode = 1;
 });

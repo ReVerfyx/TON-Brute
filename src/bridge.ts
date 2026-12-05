@@ -19,7 +19,7 @@ async function readRequest(): Promise<BridgeRequest> {
   for await (const chunk of stdin) {
     const buffer = Buffer.from(chunk);
     size += buffer.length;
-    if (size > 8_192) throw new Error("So‘rov hajmi juda katta.");
+    if (size > 8_192) throw new Error("Размер запроса слишком велик.");
     chunks.push(buffer);
   }
 
@@ -28,9 +28,9 @@ async function readRequest(): Promise<BridgeRequest> {
 
 async function main(): Promise<void> {
   const request = await readRequest();
-  if (typeof request.mnemonic !== "string") throw new Error("Recovery phrase yuborilmadi.");
+  if (typeof request.mnemonic !== "string") throw new Error("Recovery-фраза не передана.");
   if (request.network !== "mainnet" && request.network !== "testnet") {
-    throw new Error("Tarmoq noto‘g‘ri.");
+    throw new Error("Неверная сеть.");
   }
 
   const network: Network = request.network;
@@ -53,7 +53,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : "Noma’lum xato";
+  const message = error instanceof Error ? error.message : "Неизвестная ошибка";
   stdout.write(JSON.stringify({ error: message }));
   process.exitCode = 1;
 });

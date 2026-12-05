@@ -3,15 +3,15 @@ import { mnemonicNew } from "@ton/crypto";
 import { deriveWallets, normalizeMnemonic, validateOwnedMnemonic } from "./recovery.js";
 
 describe("recovery", () => {
-  it("normalizes whitespace and case", () => {
+  it("нормализует пробелы и регистр", () => {
     expect(normalizeMnemonic("  Alpha\n BETA  ")).toEqual(["alpha", "beta"]);
   });
 
-  it("rejects an unsupported word count", async () => {
-    await expect(validateOwnedMnemonic(["one", "two"])).rejects.toThrow("12 yoki 24");
+  it("отклоняет неподдерживаемое количество слов", async () => {
+    await expect(validateOwnedMnemonic(["one", "two"])).rejects.toThrow("12 или 24");
   });
 
-  it("derives three distinct wallet versions from a valid TON mnemonic", async () => {
+  it("выводит три разных версии кошелька из валидной мнемоники TON", async () => {
     const words = await mnemonicNew(24);
     const wallets = await deriveWallets(words, "mainnet");
 
@@ -21,7 +21,7 @@ describe("recovery", () => {
     expect(wallets.every((wallet) => wallet.bounceable.startsWith("EQ"))).toBe(true);
   });
 
-  it("marks friendly testnet addresses as test-only", async () => {
+  it("помечает дружественные адреса testnet как test-only", async () => {
     const words = await mnemonicNew(24);
     const wallets = await deriveWallets(words, "testnet");
 

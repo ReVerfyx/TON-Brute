@@ -46,10 +46,10 @@ def send_telegram(token: str, chat_id: str, text: str) -> bool:
 
 def fmt_funded(address: str, secret_key: str, sol: str, index: int) -> str:
     lines = [
-        "<b>💰 Balansli SOL hamyon topildi</b>\n",
-        f"<b>Address:</b> <code>{address}</code>",
-        f"<b>Balans:</b> {sol} SOL",
-        f"<b>Private Key (hex):</b> <code>{secret_key}</code>",
+        "<b>💰 Найден SOL-кошелёк с балансом</b>\n",
+        f"<b>Адрес:</b> <code>{address}</code>",
+        f"<b>Баланс:</b> {sol} SOL",
+        f"<b>Приватный ключ (hex):</b> <code>{secret_key}</code>",
         "",
         f"<i>#scan_{index} #SOLfinder</i>",
     ]
@@ -61,12 +61,12 @@ def fmt_stats(stats: dict) -> str:
     hours = runtime / 3600
     rate = stats["total"] / hours if hours else 0
     lines = [
-        "<b>📊 Statistika (SOL)</b>\n",
-        f"Tekshirilgan: {stats['total']:,}",
-        f"Balanslilar: {stats['funded']:,}",
-        f"Jami SOL: {stats['total_sol']:.9f}",
-        f"Tezlik: {rate:.0f}/soat",
-        f"Ish vaqti: {runtime / 3600:.1f} soat",
+        "<b>📊 Статистика (SOL)</b>\n",
+        f"Проверено: {stats['total']:,}",
+        f"С балансом: {stats['funded']:,}",
+        f"Всего SOL: {stats['total_sol']:.9f}",
+        f"Скорость: {rate:.0f}/час",
+        f"Время работы: {runtime / 3600:.1f} ч",
     ]
     return "\n".join(lines)
 
@@ -86,12 +86,12 @@ def main() -> None:
     stats_interval = int(os.environ.get("SOLFINDER_STATS_INTERVAL", "0")) or int(settings.get("stats_interval", 1000))
 
     if not token or not user_id:
-        print("  [WARN] Bot token yoki User ID sozlanmagan.")
-        print("  Telegram xabarlari yuborilmaydi.")
+        print("  [WARN] Bot token или User ID не настроены.")
+        print("  Сообщения в Telegram отправляться не будут.")
     if notify_enabled:
-        print("  [ON] Telegram bildirishnoma yoqilgan")
+        print("  [ON] Уведомления Telegram включены")
     else:
-        print("  [OFF] Telegram bildirishnoma o'chirilgan")
+        print("  [OFF] Уведомления Telegram выключены")
 
     print(f"  [RPC] {sol_rpc}")
 
@@ -103,7 +103,7 @@ def main() -> None:
         if shutdown:
             return
         shutdown = True
-        print("\n[STOP] To'xtatilmoqda...")
+        print("\n[STOP] Остановка...")
 
     signal.signal(signal.SIGINT, handle_sig)
     signal.signal(signal.SIGTERM, handle_sig)
@@ -120,7 +120,7 @@ def main() -> None:
         env = os.environ.copy()
         env["SOLANA_RPC_URL"] = sol_rpc
 
-        print(f"[START] SOL skaner ishga tushmoqda ...")
+        print(f"[START] Запуск SOL-сканера ...")
         print()
 
         scanner = subprocess.Popen(
@@ -166,30 +166,30 @@ def main() -> None:
                                 data["index"],
                             )
                             ok = send_telegram(token, user_id, msg)
-                            print(f"  [TG] Xabar yuborildi" if ok else "  [TG] Xabar yuborilmadi")
+                            print(f"  [TG] Сообщение отправлено" if ok else "  [TG] Сообщение не отправлено")
 
-                        print(f"  [FUND] #{data['index']} Balans topildi! {sol} SOL | {data['address']}")
+                        print(f"  [FUND] #{data['index']} Найден баланс! {sol} SOL | {data['address']}")
 
                     if stats["total"] % 100 == 0:
                         elapsed = time.time() - stats["start_ts"]
                         rate = stats["total"] / (elapsed / 3600) if elapsed > 0 else 0
-                        print(f"  [STAT] {stats['total']:,} tekshirildi | {stats['funded']} balansli | {rate:.0f}/soat")
+                        print(f"  [STAT] {stats['total']:,} проверено | {stats['funded']} с балансом | {rate:.0f}/час")
 
                     if stats["total"] % stats_interval == 0 and stats["total"] > stats["last_stats_idx"]:
                         stats["last_stats_idx"] = stats["total"]
                         if notify_enabled and token and user_id:
                             msg = fmt_stats(stats)
                             ok = send_telegram(token, user_id, msg)
-                            print(f"  [TG] Statistika yuborildi" if ok else "  [TG] Statistika yuborilmadi")
+                            print(f"  [TG] Статистика отправлена" if ok else "  [TG] Статистика не отправлена")
 
                 elif msg_type == "error":
-                    print(f"  [WARN] Skaner xatosi: {data.get('message', '')}")
+                    print(f"  [WARN] Ошибка сканера: {data.get('message', '')}")
 
                 elif msg_type == "fatal":
                     print(f"  [FATAL] {data.get('message', '')}")
 
         except Exception as e:
-            print(f"  [ERR] O'qish xatosi: {e}")
+            print(f"  [ERR] Ошибка чтения: {e}")
         finally:
             if scanner.poll() is None:
                 scanner.terminate()
@@ -207,10 +207,10 @@ def main() -> None:
                         print(f"  [STDERR] {line}")
 
         if not shutdown:
-            print(f"  [RESTART] {restart_delay} soniyadan keyin qayta ishga tushadi...")
+            print(f"  [RESTART] Перезапуск через {restart_delay} сек...")
             time.sleep(restart_delay)
 
-    print("[EXIT] SOLfinder to'xtatildi")
+    print("[EXIT] SOLfinder остановлен")
 
 
 if __name__ == "__main__":

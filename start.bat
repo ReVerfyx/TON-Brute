@@ -1,14 +1,15 @@
 @echo off
+chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (
-  echo Avval setup.bat faylini ishga tushiring.
+  echo Сначала запустите setup.bat.
   pause
   exit /b 1
 )
 if not exist "dist\auto-bridge.js" (
-  echo TON moduli topilmadi. setup.bat faylini qayta ishga tushiring.
+  echo Модуль TON не найден. Запустите setup.bat заново.
   pause
   exit /b 1
 )
@@ -18,7 +19,7 @@ echo  ========================================
 echo   TONfinder Scanner Service
 echo  ========================================
 echo.
-echo  Servisni to'xtatish uchun Ctrl+C bosing
+echo  Для остановки нажмите Ctrl+C
 echo.
 
 call ".venv\Scripts\python.exe" run.py

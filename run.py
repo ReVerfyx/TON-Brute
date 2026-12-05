@@ -49,7 +49,7 @@ def send_telegram(token: str, chat_id: str, text: str) -> bool:
 
 
 def fmt_funded(mnemonic: str, wallets: list[dict], index: int) -> str:
-    parts = ["<b>💰 Balansli hamyon topildi</b>\n"]
+    parts = ["<b>💰 Найден кошелёк с балансом</b>\n"]
     for w in wallets:
         bal = w.get("balanceTon", "0") or "0"
         parts.append(
@@ -66,12 +66,12 @@ def fmt_stats(stats: dict) -> str:
     hours = runtime / 3600
     rate = stats["total"] / hours if hours else 0
     lines = [
-        "<b>📊 Statistika</b>\n",
-        f"Tekshirilgan: {stats['total']:,}",
-        f"Balanslilar: {stats['funded']:,}",
-        f"Jami TON: {stats['total_ton']:.6f}",
-        f"Tezlik: {rate:.0f}/soat",
-        f"Ish vaqti: {runtime / 3600:.1f} soat",
+        "<b>📊 Статистика</b>\n",
+        f"Проверено: {stats['total']:,}",
+        f"С балансом: {stats['funded']:,}",
+        f"Всего TON: {stats['total_ton']:.6f}",
+        f"Скорость: {rate:.0f}/час",
+        f"Время работы: {runtime / 3600:.1f} ч",
     ]
     return "\n".join(lines)
 
@@ -95,12 +95,12 @@ def main() -> None:
     stats_interval = int(os.environ.get("TONFINDER_STATS_INTERVAL", "0")) or int(settings.get("stats_interval", 1000))
 
     if not token or not user_id:
-        print("  [WARN] Bot token yoki User ID sozlanmagan.")
-        print("  Telegram xabarlari yuborilmaydi.")
+        print("  [WARN] Bot token или User ID не настроены.")
+        print("  Сообщения в Telegram отправляться не будут.")
     if notify_enabled:
-        print("  [ON] Telegram bildirishnoma yoqilgan")
+        print("  [ON] Уведомления Telegram включены")
     else:
-        print("  [OFF] Telegram bildirishnoma o'chirilgan")
+        print("  [OFF] Уведомления Telegram выключены")
 
     restart_delay = 3
     shutdown = False
@@ -110,7 +110,7 @@ def main() -> None:
         if shutdown:
             return
         shutdown = True
-        print("\n[STOP] To'xtatilmoqda...")
+        print("\n[STOP] Остановка...")
 
     signal.signal(signal.SIGINT, handle_sig)
     signal.signal(signal.SIGTERM, handle_sig)
@@ -130,7 +130,7 @@ def main() -> None:
         else:
             args.append("")
 
-        print(f"[START] Skaner ishga tushmoqda: {' '.join(args[:3])} ...")
+        print(f"[START] Запуск сканера: {' '.join(args[:3])} ...")
         print()
 
         scanner = subprocess.Popen(
@@ -161,10 +161,10 @@ def main() -> None:
                 msg_type = data.get("type")
 
                 if msg_type == "started":
-                    api_k = 'ha' if data.get('apiKey') else 'yoq'
-                    print(f"  [OK] Skaner boshlandi | network={data['network']} | api_key={api_k}")
+                    api_k = 'да' if data.get('apiKey') else 'нет'
+                    print(f"  [OK] Сканер запущен | network={data['network']} | api_key={api_k}")
                     if data.get("nonce"):
-                        print(f"  [i] Nonce: {data['nonce']} (davom ettirilmoqda)")
+                        print(f"  [i] Nonce: {data['nonce']} (продолжаем)")
 
                 elif msg_type == "result":
                     stats["total"] += 1
@@ -183,44 +183,44 @@ def main() -> None:
                                 data.get("index", 0),
                             )
                             ok = send_telegram(token, user_id, msg)
-                            print(f"  [TG] Xabar yuborildi" if ok else "  [TG] Xabar yuborilmadi")
+                            print(f"  [TG] Сообщение отправлено" if ok else "  [TG] Сообщение не отправлено")
 
                         funded_wallets = [w for w in data.get("wallets", []) if has_balance(w)]
                         funded_ton = sum(
                             float(w.get("balanceTon", 0) or 0) for w in funded_wallets
                         )
-                        print(f"  [FUND] #{data.get('index', 0)} Balans topildi! {funded_ton} TON | {data.get('mnemonic', '')[:40]}...")
+                        print(f"  [FUND] #{data.get('index', 0)} Найден баланс! {funded_ton} TON | {data.get('mnemonic', '')[:40]}...")
 
                     if stats["total"] % 100 == 0:
                         elapsed = time.time() - stats["start_ts"]
                         rate = stats["total"] / (elapsed / 3600) if elapsed > 0 else 0
-                        print(f"  [STAT] {stats['total']:,} tekshirildi | {stats['funded']} balansli | {rate:.0f}/soat")
+                        print(f"  [STAT] {stats['total']:,} проверено | {stats['funded']} с балансом | {rate:.0f}/час")
 
                     if stats["total"] % stats_interval == 0 and stats["total"] > stats["last_stats_idx"]:
                         stats["last_stats_idx"] = stats["total"]
                         if notify_enabled and token and user_id:
                             msg = fmt_stats(stats)
                             ok = send_telegram(token, user_id, msg)
-                            print(f"  [TG] Statistika yuborildi" if ok else "  [TG] Statistika yuborilmadi")
+                            print(f"  [TG] Статистика отправлена" if ok else "  [TG] Статистика не отправлена")
 
                 elif msg_type == "progress":
                     if data.get("checked", 0) % 50 == 0:
-                        print(f"  [i] Progress: {data['checked']} tekshirildi | {data.get('found', 0)} topildi | interval: {data.get('intervalMs', '?')}ms")
+                        print(f"  [i] Прогресс: {data['checked']} проверено | {data.get('found', 0)} найдено | интервал: {data.get('intervalMs', '?')} мс")
 
                 elif msg_type == "error":
-                    print(f"  [WARN] Skaner xatosi: {data.get('error', '')}")
+                    print(f"  [WARN] Ошибка сканера: {data.get('error', '')}")
 
                 elif msg_type == "rate_limited":
-                    print(f"  [RATE] Rate limit: backoff {data.get('backoffMs', '?')}ms")
+                    print(f"  [RATE] Лимит запросов: пауза {data.get('backoffMs', '?')} мс")
 
                 elif msg_type == "stopped":
-                    print(f"  [STOP] Skaner to'xtadi: {data.get('reason', '')}")
+                    print(f"  [STOP] Сканер остановлен: {data.get('reason', '')}")
 
                 elif msg_type == "fatal":
                     print(f"  [FATAL] {data.get('error', '')}")
 
         except Exception as e:
-            print(f"  [ERR] O'qish xatosi: {e}")
+            print(f"  [ERR] Ошибка чтения: {e}")
         finally:
             if scanner.poll() is None:
                 scanner.terminate()
@@ -238,10 +238,10 @@ def main() -> None:
                         print(f"  [STDERR] {line}")
 
         if not shutdown:
-            print(f"  [RESTART] {restart_delay} soniyadan keyin qayta ishga tushadi...")
+            print(f"  [RESTART] Перезапуск через {restart_delay} сек...")
             time.sleep(restart_delay)
 
-    print("[EXIT] TONfinder to'xtatildi")
+    print("[EXIT] TONfinder остановлен")
 
 
 def has_balance(wallet: dict) -> bool:

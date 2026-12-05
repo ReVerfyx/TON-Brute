@@ -44,11 +44,11 @@ export function normalizeMnemonic(input: string): string[] {
 
 export async function validateOwnedMnemonic(words: string[]): Promise<void> {
   if (words.length !== 12 && words.length !== 24) {
-    throw new Error("Recovery phrase 12 yoki 24 ta so'zdan iborat bo'lishi kerak.");
+    throw new Error("Recovery-фраза должна состоять из 12 или 24 слов.");
   }
 
   if (!(await mnemonicValidate(words))) {
-    throw new Error("Recovery phrase TON mnemonic tekshiruvidan o'tmadi.");
+    throw new Error("Recovery-фраза не прошла проверку TON-мнемоники.");
   }
 }
 
@@ -118,7 +118,7 @@ export async function checkWallet(
   } catch (error) {
     return {
       ...wallet,
-      error: error instanceof Error ? error.message : "Noma'lum API xatosi",
+      error: error instanceof Error ? error.message : "Неизвестная ошибка API",
     };
   }
 }
@@ -141,7 +141,7 @@ export async function checkWallets(
     } catch (error) {
       return {
         ...wallet,
-        error: error instanceof Error ? error.message : "Noma'lum API xatosi",
+        error: error instanceof Error ? error.message : "Неизвестная ошибка API",
       };
     }
   }));

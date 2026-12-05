@@ -1,44 +1,60 @@
-# TONfinder — Local TON Wallet Recovery
+# TONfinder — локальное восстановление кошельков TON
 
-TONfinder — faqat o‘zingizga tegishli recovery phrase uchun yaratilgan lokal,
-read-only Flask web-ilova. U V3R2, V4R2 va V5R1 wallet manzillarini rasmiy TON
-kutubxonalari orqali hosil qiladi va, offline rejim o‘chirilgan bo‘lsa, ularning
-balansini tekshiradi.
+TONfinder — локальное read-only веб-приложение на Flask для проверки recovery-фразы, которая принадлежит только вам. Оно выводит адреса кошельков V3R2, V4R2 и V5R1 через официальные библиотеки TON и, если offline-режим выключен, проверяет их баланс.
 
-## Birinchi ishga tushirish
+## Первый запуск
 
-1. Kompyuterda Python 3 va Node.js 22+ o‘rnatilgan bo‘lishi kerak.
-2. `setup.bat` faylini bir marta oching.
-3. O‘rnatish tugagach `start.bat` faylini oching.
-4. Brauzer avtomatik ravishda `http://127.0.0.1:5000` manzilini ochadi.
+1. На компьютере должны быть установлены Python 3 и Node.js 22+.
+2. Один раз запустите `setup.bat`.
+3. После установки запустите `start.bat`.
+4. Браузер автоматически откроет `http://127.0.0.1:5000`.
 
-Bu endi CLI dastur emas: barcha boshqaruv lokal web-interfeys orqali amalga
-oshiriladi.
+Это больше не CLI-программа: всё управление идёт через локальный веб-интерфейс.
 
-## Nima qiladi
+## Что умеет
 
-- 12 yoki 24 so‘zli TON mnemonic’ni tekshiradi;
-- V3R2, V4R2 va V5R1 manzillarini hosil qiladi;
-- Mainnet va testnet formatlarini to‘g‘ri ajratadi;
-- TON Center orqali balans va account holatini read-only tekshiradi;
-- offline rejimda hech qanday blockchain API so‘rovi yubormaydi;
-- UQ va EQ address formatlarini alohida ko‘rsatadi.
+- проверяет 12- или 24-словную мнемонику TON;
+- выводит адреса V3R2, V4R2 и V5R1;
+- правильно разделяет форматы mainnet и testnet;
+- в режиме только чтения проверяет баланс и состояние аккаунта через TON Center;
+- в offline-режиме не отправляет ни одного запроса к API блокчейна;
+- отдельно показывает форматы адресов UQ и EQ;
+- автоматический сканер с уведомлениями в Telegram;
+- сканер SOL в папке `solfinder`.
 
-## Xavfsizlik chegaralari
+## Настройка сервера (IP и порт)
 
-- Server faqat `127.0.0.1` / localhost’da ishlaydi.
-- Recovery phrase argument, log, database yoki faylga yozilmaydi.
-- Phrase Node derivation moduliga standart kirish orqali vaqtincha uzatiladi.
-- Private key foydalanuvchiga chiqarilmaydi va saqlanmaydi.
-- Transfer, transaction signing va seed-list scanning funksiyalari yo‘q.
-- Sahifada `no-store`, CSP, frame protection va CSRF himoyalari yoqilgan.
-- Tekshiruv muvaffaqiyatli tugagach phrase input maydoni avtomatik tozalanadi.
+В окне «Настройки» есть секция «Сервер»:
 
-JavaScript va Python xotirasini darhol va mutlaq tozalashga kafolat berib
-bo‘lmaydi. Ish tugagach sahifani va server oynasini yoping. Recovery phrase’ni
-chat, bot, screenshot yoki begona saytga hech qachon yubormang.
+- **IP сервера (host)** — интерфейс, на котором слушает приложение. `127.0.0.1` — только этот ПК, `0.0.0.0` — все интерфейсы (доступ с телефона по IP сервера).
+- **Порт сервера** — любой свободный порт от 1 до 65535.
+- **Свободный порт** — кнопка сама находит незанятый порт (диапазон 10000–65535) и подставляет его.
+- **Проверить** — проверяет, свободен ли указанный порт на этой машине.
 
-## Developer tekshiruvi
+Рядом показывается адрес для подключения с телефона, например `http://192.168.1.5:23045`. После сохранения IP и порта приложение нужно перезапустить, чтобы новые значения применились.
+
+Те же значения можно задать переменными окружения `TONFINDER_HOST` и `TONFINDER_PORT` — они имеют приоритет над настройками из интерфейса.
+
+## Уведомления в Telegram
+
+1. Создайте бота у `@BotFather` и скопируйте токен.
+2. Узнайте свой User ID (например, у `@userinfobot`).
+3. Впишите оба значения в «Настройки» и включите «Уведомления».
+4. Если баланс найденного кошелька больше нуля, бот пришлёт сообщение.
+
+## Границы безопасности
+
+- Recovery-фраза не пишется в аргументы, логи, базу данных или файлы.
+- Фраза передаётся в модуль вывода Node стандартным вводом и временно держится в памяти.
+- Приватный ключ не выводится пользователю и не сохраняется.
+- Перевода средств, подписи транзакций и сканирования seed-листов нет.
+- На странице включены `no-store`, CSP, защита от встраивания во фрейм и CSRF-защита.
+- После успешной проверки поле ввода фразы очищается автоматически.
+- При доступе через `0.0.0.0` приложение открыто по сети — используйте это только в доверенной сети или за VPN.
+
+JavaScript и Python не гарантируют мгновенного и абсолютного очищения памяти. После работы закройте страницу и окно сервера. Никогда не отправляйте recovery-фразу в чат, бота, скриншоты или на сторонние сайты.
+
+## Проверка для разработчика
 
 ```powershell
 npm run build
@@ -46,6 +62,4 @@ npm test
 .venv\Scripts\python.exe -m pytest
 ```
 
-Web server production-style Waitress orqali ishga tushadi. Internetga deploy
-qilish ko‘zda tutilmagan va xavfsizlik sabab localhost’dan tashqari host’da
-ishga tushish bloklangan.
+Веб-сервер в обычном режиме запускается через Waitress. Для облачного деплоя (Render) используется Gunicorn и переменные `HOST`/`PORT`.

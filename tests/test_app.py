@@ -71,3 +71,53 @@ def test_ephemeral_valid_phrase_derives_three_wallets_offline():
     assert [wallet["version"] for wallet in payload["wallets"]] == ["V3R2", "V4R2", "V5R1"]
     assert all(wallet["nonBounceable"].startswith("UQ") for wallet in payload["wallets"])
     assert generated not in response.get_data(as_text=True)
+
+
+def test_server_info_reports_host_and_port():
+    client, _headers = csrf_client()
+    response = client.get("/api/server")
+
+    assert response.status_code == 200
+    body = response.get_json()
+    assert "host" in body and "port" in body
+    assert isinstance(body["addresses"], list)
+
+
+def test_port_check_rejects_bad_port():
+    client, _headers = csrf_client()
+    response = client.get("/api/server/check_port?port=99999")
+    assert response.status_code == 400
+
+
+def test_settings_accepts_server_host_and_port():
+    from pathlib import Path
+
+    settings_path = Path("settings.json")
+    existed = settings_path.exists()
+    backup = settings_path.read_bytes() if existed else None
+    try:
+        client, headers = csrf_client()
+        response = client.post(
+            "/api/settings",
+            json={"notify_enabled": False, "server_host": "0.0.0.0", "server_port": "23045"},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body["server_host"] == "0.0.0.0"
+        assert body["server_port"] == "23045"
+    finally:
+        if backup is None:
+            settings_path.unlink(missing_ok=True)
+        else:
+            settings_path.write_bytes(backup)
+
+
+def test_settings_rejects_bad_server_host():
+    client, headers = csrf_client()
+    response = client.post(
+        "/api/settings",
+        json={"notify_enabled": False, "server_host": "bad host!"},
+        headers=headers,
+    )
+    assert response.status_code == 400

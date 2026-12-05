@@ -9,6 +9,12 @@ const userId = document.querySelector("#userId");
 const notifyEnabled = document.querySelector("#notifyEnabled");
 const saveSettings = document.querySelector("#saveSettings");
 const settingsStatus = document.querySelector("#settingsStatus");
+const serverHost = document.querySelector("#serverHost");
+const serverPort = document.querySelector("#serverPort");
+const findPort = document.querySelector("#findPort");
+const checkPort = document.querySelector("#checkPort");
+const portStatus = document.querySelector("#portStatus");
+const serverAddress = document.querySelector("#serverAddress");
 
 openSettings.addEventListener("click", () => {
   settingsModal.hidden = false;
@@ -35,9 +41,13 @@ settingsForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   settingsStatus.hidden = true;
   saveSettings.disabled = true;
-  saveSettings.querySelector(".button-label").textContent = "Saqlanmoqda…";
+  saveSettings.querySelector(".button-label").textContent = "Сохранение…";
   try {
-    const body = { notify_enabled: notifyEnabled.checked };
+    const body = {
+      notify_enabled: notifyEnabled.checked,
+      server_host: serverHost.value.trim(),
+      server_port: serverPort.value.trim(),
+    };
     const bv = botToken.value.trim();
     const uv = userId.value.trim();
     if (bv) body.bot_token = bv;
@@ -48,17 +58,17 @@ settingsForm.addEventListener("submit", async (e) => {
       body: JSON.stringify(body),
     });
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "Xatolik");
+    if (!resp.ok) throw new Error(data.error || "Ошибка");
     botToken.value = "";
-    botToken.placeholder = data.has_token ? data.bot_token : "Bot token kiritilmagan";
+    botToken.placeholder = data.has_token ? data.bot_token : "Токен не задан";
     userId.value = data.user_id || "";
-    showSettingsSuccess("Saqlangan");
-    closeSettingsModal();
+    showSettingsSuccess("Сохранено. Перезапустите приложение, чтобы применить IP и порт.");
+    loadServerInfo();
   } catch (err) {
-    showSettingsError(err instanceof Error ? err.message : "Xatolik");
+    showSettingsError(err instanceof Error ? err.message : "Ошибка");
   } finally {
     saveSettings.disabled = false;
-    saveSettings.querySelector(".button-label").textContent = "Sozlamalarni saqlash";
+    saveSettings.querySelector(".button-label").textContent = "Сохранить настройки";
   }
 });
 
@@ -81,13 +91,67 @@ async function loadSettings() {
     });
     if (!resp.ok) return;
     const data = await resp.json();
-    botToken.placeholder = data.has_token ? data.bot_token : "Bot token kiritilmagan";
+    botToken.placeholder = data.has_token ? data.bot_token : "Токен не задан";
     userId.value = data.user_id || "";
     notifyEnabled.checked = data.notify_enabled;
+    serverHost.value = data.server_host || "";
+    serverPort.value = data.server_port || "";
+  } catch {
+    /* ignore */
+  }
+  loadServerInfo();
+}
+
+async function loadServerInfo() {
+  try {
+    const resp = await fetch("/api/server");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const lines = [`Слушает: ${data.host}:${data.port}`];
+    if (data.addresses && data.addresses.length) {
+      lines.push(`С телефона: ${data.addresses.map((a) => `http://${a}:${data.port}`).join("  ·  ")}`);
+    }
+    if (data.port_free === false) {
+      lines.push("Порт сейчас занят — выберите другой.");
+    }
+    serverAddress.textContent = lines.join("\n");
+    serverAddress.hidden = false;
   } catch {
     /* ignore */
   }
 }
+
+findPort.addEventListener("click", async () => {
+  portStatus.textContent = "Ищем свободный порт…";
+  try {
+    const resp = await fetch("/api/server/free_port?start=10000&end=65535");
+    const data = await resp.json();
+    if (!resp.ok || !data.port) throw new Error(data.error || "Свободный порт не найден");
+    serverPort.value = data.port;
+    portStatus.textContent = `Свободный порт: ${data.port}. Не забудьте сохранить и перезапустить.`;
+  } catch (err) {
+    portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
+  }
+});
+
+checkPort.addEventListener("click", async () => {
+  const value = serverPort.value.trim();
+  if (!value) {
+    portStatus.textContent = "Сначала укажите порт.";
+    return;
+  }
+  portStatus.textContent = "Проверяем порт…";
+  try {
+    const resp = await fetch(`/api/server/check_port?port=${encodeURIComponent(value)}`);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || "Ошибка");
+    portStatus.textContent = data.free
+      ? `Порт ${data.port} свободен.`
+      : `Порт ${data.port} занят — выберите другой.`;
+  } catch (err) {
+    portStatus.textContent = err instanceof Error ? err.message : "Ошибка";
+  }
+});
 
 function textElement(tag, className, value) {
   const element = document.createElement(tag);
@@ -103,16 +167,16 @@ function addressBlock(label, address, secondary = false) {
   const row = document.createElement("div");
   row.className = "address-row";
   row.append(textElement("code", "address", address));
-  const copy = textElement("button", "copy-button", "Nusxa");
+  const copy = textElement("button", "copy-button", "Копировать");
   copy.type = "button";
   copy.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(address);
-      copy.textContent = "Tayyor";
-      window.setTimeout(() => { copy.textContent = "Nusxa"; }, 1200);
+      copy.textContent = "Готово";
+      window.setTimeout(() => { copy.textContent = "Копировать"; }, 1200);
     } catch {
-      copy.textContent = "Xatolik";
-      window.setTimeout(() => { copy.textContent = "Nusxa"; }, 1200);
+      copy.textContent = "Ошибка";
+      window.setTimeout(() => { copy.textContent = "Копировать"; }, 1200);
     }
   });
   row.append(copy);
@@ -140,9 +204,9 @@ function formatElapsed(seconds) {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
-  if (h > 0) return `${h}t ${m}d`;
-  if (m > 0) return `${m}d ${s}s`;
-  return `${s}s`;
+  if (h > 0) return `${h}ч ${m}м`;
+  if (m > 0) return `${m}м ${s}с`;
+  return `${s}с`;
 }
 
 let autoEventSource = null;
@@ -174,15 +238,15 @@ function autoAddFound(data) {
   const copySeed = document.createElement("button");
   copySeed.type = "button";
   copySeed.className = "copy-button";
-  copySeed.textContent = "Nusxa olish";
+  copySeed.textContent = "Копировать";
   copySeed.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(data.mnemonic || "");
-      copySeed.textContent = "Tayyor";
-      window.setTimeout(() => { copySeed.textContent = "Nusxa olish"; }, 1200);
+      copySeed.textContent = "Готово";
+      window.setTimeout(() => { copySeed.textContent = "Копировать"; }, 1200);
     } catch {
-      copySeed.textContent = "Xatolik";
-      window.setTimeout(() => { copySeed.textContent = "Nusxa olish"; }, 1200);
+      copySeed.textContent = "Ошибка";
+      window.setTimeout(() => { copySeed.textContent = "Копировать"; }, 1200);
     }
   });
   seedRow.append(seedCode, copySeed);
@@ -195,7 +259,7 @@ function autoAddFound(data) {
     const top = document.createElement("div");
     top.className = "wallet-top";
     top.append(textElement("span", "version", w.version));
-    top.append(textElement("span", "state", w.state || "tekshirildi"));
+    top.append(textElement("span", "state", w.state || "проверен"));
     card.append(top);
     const bal = textElement("div", "balance", w.balanceTon || "0");
     bal.append(textElement("span", "", " TON"));
@@ -225,7 +289,7 @@ function connectSSE() {
         autoRestartsLeft = MAX_AUTO_RESTARTS;
       }
       if (data.type === "started") {
-        autoCurrentSeedText.textContent = "Tayyor...";
+        autoCurrentSeedText.textContent = "Готов...";
       } else if (data.type === "result") {
         autoCurrentSeedText.textContent = data.mnemonic || "";
         if (data.hasBalance) {
@@ -238,14 +302,14 @@ function connectSSE() {
         if (data.intervalMs) autoInterval.textContent = data.intervalMs;
         if (typeof data.elapsed === "number") autoElapsed.textContent = formatElapsed(data.elapsed);
         if (data.authErrors > 0) {
-          autoShowStatus(`API xatolari: ${data.authErrors} — API key to'g'ri emas yoki yo'q`, true);
+          autoShowStatus(`Ошибки API: ${data.authErrors} — неверный или отсутствующий API-ключ`, true);
         }
       } else if (data.type === "paused") {
         autoPause.hidden = true;
         autoResume.hidden = false;
-        autoShowStatus("Pauza.", true);
+        autoShowStatus("Пауза.", true);
       } else if (data.type === "rate_limited") {
-        autoShowStatus(`Rate limit: ${data.backoffMs}ms kutilmoqda...`, true);
+        autoShowStatus(`Лимит запросов: ожидание ${data.backoffMs} мс...`, true);
       } else if (data.type === "stopped") {
         autoChecked.textContent = data.checked;
         autoFound.textContent = data.found;
@@ -254,20 +318,20 @@ function connectSSE() {
         autoPause.hidden = true;
         autoResume.hidden = true;
         autoStop.hidden = true;
-        if (data.reason === "range_tugadi") {
-          autoCurrentSeedText.textContent = "Range tugadi";
-          autoShowStatus(`Range tugadi. ${data.checked} ta tekshirildi, ${data.found} ta topildi.`);
+        if (data.reason === "range_exhausted") {
+          autoCurrentSeedText.textContent = "Диапазон исчерпан";
+          autoShowStatus(`Диапазон исчерпан. Проверено ${data.checked}, найдено ${data.found}.`);
         } else {
-          autoCurrentSeedText.textContent = "To'xtatildi";
-          autoShowStatus(`Skaner to'xtadi. ${data.checked} ta tekshirildi, ${data.found} ta topildi.`);
+          autoCurrentSeedText.textContent = "Остановлено";
+          autoShowStatus(`Сканер остановлен. Проверено ${data.checked}, найдено ${data.found}.`);
         }
       } else if (data.type === "reconnecting") {
-        autoCurrentSeedText.textContent = `Qayta ulanmoqda (${data.attempt}/${data.max})...`;
+        autoCurrentSeedText.textContent = `Переподключение (${data.attempt}/${data.max})...`;
       } else if (data.type === "fatal" || data.type === "error") {
-        autoCurrentSeedText.textContent = "Xatolik";
+        autoCurrentSeedText.textContent = "Ошибка";
         autoPause.hidden = true;
         autoResume.hidden = true;
-        autoShowStatus(data.error || "Xatolik yuz berdi.", true);
+        autoShowStatus(data.error || "Произошла ошибка.", true);
         autoRunning = false;
         autoRestartAfterDelay();
       }
@@ -286,11 +350,11 @@ function connectSSE() {
     if (autoRunning && autoReconnectAttempts < MAX_RECONNECT) {
       autoReconnectAttempts++;
       const backoff = Math.min(1000 * Math.pow(2, autoReconnectAttempts), 15000);
-      autoCurrentSeedText.textContent = `Qayta ulanmoqda (${autoReconnectAttempts}/${MAX_RECONNECT})...`;
+      autoCurrentSeedText.textContent = `Переподключение (${autoReconnectAttempts}/${MAX_RECONNECT})...`;
       setTimeout(connectSSE, backoff);
     } else if (autoRunning) {
       autoRunning = false;
-      autoShowStatus("Ulanish uzildi. Qayta ulanmoqda...", true);
+      autoShowStatus("Соединение потеряно. Переподключение...", true);
       autoRestartAfterDelay();
     }
   };
@@ -326,7 +390,7 @@ function stopAutoScan() {
   autoPause.hidden = true;
   autoResume.hidden = true;
   autoStop.hidden = true;
-  autoCurrentSeedText.textContent = "To'xtatildi";
+  autoCurrentSeedText.textContent = "Остановлено";
 }
 
 autoPause.addEventListener("click", () => {
@@ -355,7 +419,7 @@ function autoRestartAfterDelay() {
   autoRestartTimer = window.setTimeout(() => {
     autoRestartTimer = null;
     if (!autoRunning) {
-      autoShowStatus(`Avtomatik qayta ishga tushirilmoqda... (${MAX_AUTO_RESTARTS - autoRestartsLeft}/${MAX_AUTO_RESTARTS})`, true);
+      autoShowStatus(`Автоматический перезапуск... (${MAX_AUTO_RESTARTS - autoRestartsLeft}/${MAX_AUTO_RESTARTS})`, true);
       startAutoScan();
     }
   }, AUTO_RESTART_DELAY);

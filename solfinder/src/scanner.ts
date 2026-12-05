@@ -63,7 +63,7 @@ async function main(): Promise<void> {
       if (elapsedMs > 3000 || balance < 0) {
         consecGood = 0;
         intervalMs = Math.min(Math.floor(intervalMs * 2), MAX_INTERVAL);
-        logJson({ type: "error", index, message: "RPC timeout or error" });
+        logJson({ type: "error", index, message: "Таймаут или ошибка RPC" });
         await sleep(intervalMs);
         continue;
       }

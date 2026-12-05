@@ -2,7 +2,7 @@
   "name": "solfinder",
   "version": "1.0.0",
   "private": true,
-  "description": "Solana random wallet scanner with Telegram notifications",
+  "description": "Сканер случайных кошельков Solana с уведомлениями в Telegram",
   "type": "module",
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",

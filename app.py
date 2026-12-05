@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -23,11 +25,14 @@ SETTINGS_PATH = BASE_DIR / "settings.json"
 
 _auto_process: subprocess.Popen | None = None
 _auto_lock = threading.Lock()
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 
 _last_attempt_cleanup = time.monotonic()
 
 IS_RENDER = bool(os.environ.get("RENDER"))
+
+HOST_RE = re.compile(r"^[A-Za-z0-9._:\-]*$")
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 5000
 
 
 def _cleanup_process(p: subprocess.Popen | None) -> None:
@@ -125,39 +130,36 @@ def create_app(testing: bool = False) -> Flask:
 
     @app.post("/api/recover")
     def recover():
-        if not _is_local_request() and not app.testing:
-            return _error("Ilova faqat localhost orqali ishlaydi.", 403)
-
         expected_token = session.get("csrf_token")
         supplied_token = request.headers.get("X-CSRF-Token")
         if not expected_token or not secrets.compare_digest(expected_token, supplied_token or ""):
-            return _error("Sessiya eskirgan. Sahifani yangilang.", 403)
+            return _error("Сессия устарела. Обновите страницу.", 403)
 
         if not request.is_json:
-            return _error("Faqat JSON so'rov qabul qilinadi.", 415)
+            return _error("Принимаются только JSON-запросы.", 415)
 
         remote = request.remote_addr or "local"
         if not _within_rate_limit(attempts, attempts_lock, remote):
-            return _error("Juda ko'p urinish. Bir daqiqadan keyin qayta urinib ko'ring.", 429)
+            return _error("Слишком много попыток. Повторите через минуту.", 429)
 
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
-            return _error("So'rov formati noto'g'ri.", 400)
+            return _error("Неверный формат запроса.", 400)
 
         mnemonic = payload.get("mnemonic")
         network = payload.get("network", "mainnet")
         offline = payload.get("offline", False)
 
         if not isinstance(mnemonic, str) or not mnemonic.strip():
-            return _error("Recovery phrase kiriting.", 400)
+            return _error("Введите recovery-фразу.", 400)
         if len(mnemonic) > 512:
-            return _error("Recovery phrase juda uzun.", 400)
+            return _error("Recovery-фраза слишком длинная.", 400)
         if network not in {"mainnet", "testnet"}:
-            return _error("Tarmoq noto'g'ri.", 400)
+            return _error("Неверная сеть.", 400)
         if not isinstance(offline, bool):
-            return _error("Offline qiymati noto'g'ri.", 400)
+            return _error("Неверное значение offline.", 400)
         if not BRIDGE_PATH.exists():
-            return _error("TON moduli yig'ilmagan. npm run build buyrug'ini bajaring.", 503)
+            return _error("Модуль TON не собран. Выполните npm run build.", 503)
 
         result = _run_bridge(mnemonic, network, offline)
         if "error" in result:
@@ -174,41 +176,57 @@ def create_app(testing: bool = False) -> Flask:
 
     @app.get("/api/settings")
     def get_settings():
-        if not _is_local_request() and not IS_RENDER and not app.testing:
-            return _error("Faqat localhost.", 403)
         data = _load_settings()
+        host, port = _server_config(data)
         return jsonify({
             "bot_token": _mask_token(data.get("bot_token", "")),
             "user_id": data.get("user_id", ""),
             "notify_enabled": data.get("notify_enabled", False),
             "has_token": bool(data.get("bot_token", "")),
+            "server_host": data.get("server_host", ""),
+            "server_port": data.get("server_port", ""),
+            "active_host": host,
+            "active_port": port,
         })
 
     @app.post("/api/settings")
     def save_settings():
-        if not _is_local_request() and not IS_RENDER and not app.testing:
-            return _error("Faqat localhost.", 403)
-
         expected_token = session.get("csrf_token")
         supplied_token = request.headers.get("X-CSRF-Token")
         if not expected_token or not secrets.compare_digest(expected_token, supplied_token or ""):
-            return _error("Sessiya eskirgan. Sahifani yangilang.", 403)
+            return _error("Сессия устарела. Обновите страницу.", 403)
 
         if not request.is_json:
-            return _error("Faqat JSON.", 415)
+            return _error("Только JSON.", 415)
 
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
-            return _error("Noto'g'ri format.", 400)
+            return _error("Неверный формат.", 400)
 
         bot_token = payload.get("bot_token", "")
         user_id = payload.get("user_id", "")
         notify_enabled = payload.get("notify_enabled", False)
+        server_host = payload.get("server_host", None)
+        server_port = payload.get("server_port", None)
 
         if not isinstance(bot_token, str) or not isinstance(user_id, str):
-            return _error("Noto'g'ri qiymat.", 400)
+            return _error("Неверное значение.", 400)
         if not isinstance(notify_enabled, bool):
-            return _error("notify_enabled boolean bo'lishi kerak.", 400)
+            return _error("notify_enabled должно быть boolean.", 400)
+
+        if server_host is not None:
+            if not isinstance(server_host, str) or not HOST_RE.match(server_host.strip()):
+                return _error("Неверный IP/хост сервера.", 400)
+
+        if server_port is not None:
+            port_value = str(server_port).strip()
+            if port_value:
+                try:
+                    parsed_port = int(port_value)
+                except (TypeError, ValueError):
+                    return _error("Неверный порт сервера.", 400)
+                if not 1 <= parsed_port <= 65535:
+                    return _error("Порт должен быть от 1 до 65535.", 400)
 
         current = _load_settings()
         if bot_token.strip():
@@ -216,14 +234,59 @@ def create_app(testing: bool = False) -> Flask:
         if user_id.strip():
             current["user_id"] = user_id.strip()
         current["notify_enabled"] = notify_enabled
+        if server_host is not None:
+            current["server_host"] = server_host.strip()
+        if server_port is not None:
+            current["server_port"] = str(server_port).strip()
         _save_settings(current)
 
+        host, port = _server_config(current)
         return jsonify({
             "bot_token": _mask_token(current.get("bot_token", "")),
             "user_id": current.get("user_id", ""),
             "notify_enabled": current.get("notify_enabled", False),
             "has_token": bool(current.get("bot_token", "")),
+            "server_host": current.get("server_host", ""),
+            "server_port": current.get("server_port", ""),
+            "active_host": host,
+            "active_port": port,
         })
+
+    @app.get("/api/server")
+    def server_info():
+        data = _load_settings()
+        host, port = _server_config(data)
+        return jsonify({
+            "host": host,
+            "port": port,
+            "port_free": _port_is_free(port),
+            "addresses": _local_addresses(),
+        })
+
+    @app.get("/api/server/check_port")
+    def check_port():
+        raw = request.args.get("port", "")
+        try:
+            port = int(raw)
+        except (TypeError, ValueError):
+            return _error("Неверный порт.", 400)
+        if not 1 <= port <= 65535:
+            return _error("Порт должен быть от 1 до 65535.", 400)
+        return jsonify({"port": port, "free": _port_is_free(port)})
+
+    @app.get("/api/server/free_port")
+    def free_port():
+        try:
+            start = int(request.args.get("start", "10000"))
+            end = int(request.args.get("end", "65535"))
+        except (TypeError, ValueError):
+            return _error("Неверный диапазон.", 400)
+        start = max(1, min(start, 65535))
+        end = max(start, min(end, 65535))
+        for port in range(start, end + 1):
+            if _port_is_free(port):
+                return jsonify({"port": port, "free": True})
+        return jsonify({"port": None, "free": False}), 404
 
     def _start_bridge_process(network: str, api_key: str, max_checks: str) -> subprocess.Popen | None:
         try:
@@ -242,17 +305,14 @@ def create_app(testing: bool = False) -> Flask:
 
     @app.get("/api/auto/start")
     def auto_start():
-        if not _is_local_request() and not IS_RENDER and not app.testing:
-            return _error("Faqat localhost.", 403)
-
         global _auto_process
         with _auto_lock:
             if _auto_process is not None:
-                return _error("Avtomatik skaner allaqachon ishlamoqda.", 409)
+                return _error("Автоматический сканер уже работает.", 409)
 
             network = request.args.get("network", "mainnet")
             if network not in {"mainnet", "testnet"}:
-                return _error("Tarmoq noto'g'ri.", 400)
+                return _error("Неверная сеть.", 400)
 
             max_checks = request.args.get("max_checks", "0")
             try:
@@ -260,17 +320,17 @@ def create_app(testing: bool = False) -> Flask:
                 if max_checks_int < 0:
                     raise ValueError
             except ValueError:
-                return _error("max_checks noto'g'ri.", 400)
+                return _error("Неверный max_checks.", 400)
 
             if not BRIDGE_AUTO_PATH.exists():
-                return _error("auto-bridge yig'ilmagan. npm run build.", 503)
+                return _error("auto-bridge не собран. Выполните npm run build.", 503)
 
             settings_data = _load_settings()
             api_key_arg = settings_data.get("api_key", "")
 
             proc = _start_bridge_process(network, api_key_arg, str(max_checks_int))
             if proc is None:
-                return _error("Ishga tushmadi.", 500)
+                return _error("Не удалось запустить.", 500)
             _auto_process = proc
             threading.Thread(target=_drain_stderr, args=(proc,), daemon=True).start()
 
@@ -286,7 +346,7 @@ def create_app(testing: bool = False) -> Flask:
                     if retry > 0:
                         newp = _start_bridge_process(network, api_key_arg, str(max_checks_int))
                         if newp is None:
-                            yield f"data: {json.dumps({'type':'fatal','error':'Qayta ishga tushmadi'})}\n\n"
+                            yield f"data: {json.dumps({'type':'fatal','error':'Не удалось перезапустить'})}\n\n"
                             break
                         with _auto_lock:
                             _auto_process = newp
@@ -319,7 +379,7 @@ def create_app(testing: bool = False) -> Flask:
                     if retry < max_retries:
                         retry += 1
                     else:
-                        yield f"data: {json.dumps({'type':'fatal','error':f'Bridge {max_retries} marta qayta ulangandan keyin ham ishlamadi.'})}\n\n"
+                        yield f"data: {json.dumps({'type':'fatal','error':f'Bridge не заработал после {max_retries} переподключений.'})}\n\n"
                         break
 
             except GeneratorExit:
@@ -334,9 +394,6 @@ def create_app(testing: bool = False) -> Flask:
 
     @app.post("/api/auto/stop")
     def auto_stop():
-        if not _is_local_request() and not IS_RENDER and not app.testing:
-            return _error("Faqat localhost.", 403)
-
         global _auto_process
         with _auto_lock:
             if _auto_process is None:
@@ -348,8 +405,6 @@ def create_app(testing: bool = False) -> Flask:
 
     @app.post("/api/auto/pause")
     def auto_pause():
-        if not _is_local_request() and not IS_RENDER and not app.testing:
-            return _error("Faqat localhost.", 403)
         with _auto_lock:
             if _auto_process is None:
                 return jsonify({"status": "not_running"})
@@ -357,13 +412,11 @@ def create_app(testing: bool = False) -> Flask:
                 _auto_process.stdin.write('{"command":"pause"}\n')
                 _auto_process.stdin.flush()
             except OSError:
-                return jsonify({"status": "error", "error": "Process stdin yopiq."})
+                return jsonify({"status": "error", "error": "stdin процесса закрыт."})
         return jsonify({"status": "paused"})
 
     @app.post("/api/auto/resume")
     def auto_resume():
-        if not _is_local_request() and not IS_RENDER and not app.testing:
-            return _error("Faqat localhost.", 403)
         with _auto_lock:
             if _auto_process is None:
                 return jsonify({"status": "not_running"})
@@ -371,20 +424,14 @@ def create_app(testing: bool = False) -> Flask:
                 _auto_process.stdin.write('{"command":"resume"}\n')
                 _auto_process.stdin.flush()
             except OSError:
-                return jsonify({"status": "error", "error": "Process stdin yopiq."})
+                return jsonify({"status": "error", "error": "stdin процесса закрыт."})
         return jsonify({"status": "resumed"})
 
     @app.errorhandler(413)
     def too_large(_error_value):
-        return _error("So'rov hajmi juda katta.", 413)
+        return _error("Размер запроса слишком велик.", 413)
 
     return app
-
-
-def _is_local_request() -> bool:
-    remote = request.remote_addr or ""
-    host = request.host.split(":", maxsplit=1)[0]
-    return remote in {"127.0.0.1", "::1"} and host in LOOPBACK_HOSTS
 
 
 def _within_rate_limit(
@@ -402,6 +449,61 @@ def _within_rate_limit(
             return False
         bucket.append(now)
         return True
+
+
+def _server_config(data: dict[str, Any] | None = None) -> tuple[str, int]:
+    if data is None:
+        data = _load_settings()
+
+    host = (
+        os.environ.get("TONFINDER_HOST")
+        or str(data.get("server_host", "")).strip()
+        or DEFAULT_HOST
+    )
+    if not HOST_RE.match(host):
+        host = DEFAULT_HOST
+
+    raw_port = os.environ.get("TONFINDER_PORT") or str(data.get("server_port", "")).strip()
+    port = DEFAULT_PORT
+    if raw_port:
+        try:
+            parsed = int(raw_port)
+            if 1 <= parsed <= 65535:
+                port = parsed
+        except (TypeError, ValueError):
+            pass
+    return host, port
+
+
+def _port_is_free(port: int) -> bool:
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return False
+    try:
+        sock.bind(("0.0.0.0", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _local_addresses() -> list[str]:
+    addresses: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addresses.add(info[4][0])
+    except OSError:
+        pass
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect(("8.8.8.8", 80))
+        addresses.add(probe.getsockname()[0])
+        probe.close()
+    except OSError:
+        pass
+    return sorted(a for a in addresses if not a.startswith("127."))
 
 
 def _run_bridge(mnemonic: str, network: str, offline: bool) -> dict[str, Any]:
@@ -422,15 +524,15 @@ def _run_bridge(mnemonic: str, network: str, offline: bool) -> dict[str, Any]:
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return {"error": "TON tekshiruvi ishga tushmadi yoki vaqt tugadi."}
+        return {"error": "Проверка TON не запустилась или истекло время."}
 
     try:
         result = json.loads(process.stdout)
     except (json.JSONDecodeError, TypeError):
-        return {"error": "TON modulidan noto'g'ri javob olindi."}
+        return {"error": "Получен некорректный ответ от модуля TON."}
 
     if not isinstance(result, dict):
-        return {"error": "TON modulidan noto'g'ri javob olindi."}
+        return {"error": "Получен некорректный ответ от модуля TON."}
     return result
 
 
@@ -439,7 +541,14 @@ def _error(message: str, status: int):
 
 
 def _load_settings() -> dict[str, Any]:
-    dflt = {"bot_token": "", "user_id": "", "notify_enabled": False, "api_key": ""}
+    dflt = {
+        "bot_token": "",
+        "user_id": "",
+        "notify_enabled": False,
+        "api_key": "",
+        "server_host": "",
+        "server_port": "",
+    }
     env_bot = os.environ.get("BOT_TOKEN", "")
     env_user = os.environ.get("USER_ID", "")
     env_notify = os.environ.get("NOTIFY_ENABLED", "").lower() in ("1", "true", "yes")
@@ -451,6 +560,8 @@ def _load_settings() -> dict[str, Any]:
             "user_id": env_user,
             "notify_enabled": env_notify,
             "api_key": env_api,
+            "server_host": os.environ.get("TONFINDER_HOST", ""),
+            "server_port": os.environ.get("TONFINDER_PORT", ""),
         }
 
     if not SETTINGS_PATH.exists():
@@ -492,7 +603,7 @@ def _format_telegram_message(
     funded: list[dict[str, Any]],
     network: str,
 ) -> str:
-    parts = ["<b>🔔 Balansli hamyon topildi</b>\n"]
+    parts = ["<b>🔔 Найден кошелёк с балансом</b>\n"]
     for w in funded:
         bal = w.get("balanceTon", "0") or "0"
         parts.append(
@@ -536,10 +647,10 @@ def _send_telegram_notification(
             timeout=15,
         )
         if resp.ok:
-            return "xabar yuborildi"
-        return f"Telegram xatosi: {resp.status_code}"
+            return "сообщение отправлено"
+        return f"Ошибка Telegram: {resp.status_code}"
     except requests.RequestException as e:
-        return f"Telegram xatosi: {e}"
+        return f"Ошибка Telegram: {e}"
 
 
 app = create_app()
@@ -574,12 +685,13 @@ if __name__ == "__main__":
     else:
         from waitress import serve
 
-        host = os.environ.get("TONFINDER_HOST", "127.0.0.1")
-        if host not in {"127.0.0.1", "localhost", "::1"}:
-            raise SystemExit("Xavfsizlik uchun TONfinder faqat localhost'da ishga tushadi.")
-        port = int(os.environ.get("TONFINDER_PORT", "5000"))
+        host, port = _server_config()
         url = f"http://{host}:{port}"
         print(f"TONfinder: {url}")
-        if os.environ.get("TONFINDER_NO_BROWSER") != "1":
-            threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        if host in {"127.0.0.1", "localhost", "::1"}:
+            if os.environ.get("TONFINDER_NO_BROWSER") != "1":
+                threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        else:
+            for addr in _local_addresses():
+                print(f"  Доступ с телефона: http://{addr}:{port}")
         serve(app, host=host, port=port, threads=4)
