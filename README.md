@@ -11,6 +11,43 @@ TONfinder — локальное read-only веб-приложение на Flas
 
 Это больше не CLI-программа: всё управление идёт через локальный веб-интерфейс.
 
+## Запуск на VPS (Linux)
+
+```bash
+# 1. Зависимости системы
+sudo apt update
+sudo apt install -y git python3 python3-venv curl
+
+# 2. Node.js 22+
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt install -y nodejs
+
+# 3. Код
+git clone https://github.com/ReVerfyx/TON-Brute.git
+cd TON-Brute
+
+# 4. Установка
+chmod +x setup.sh start.sh
+./setup.sh
+
+# 5. Запуск на всех интерфейсах, порт 23045
+TONFINDER_HOST=0.0.0.0 TONFINDER_PORT=23045 ./start.sh
+```
+
+Проверить, свободен ли порт:
+
+```bash
+ss -tln | grep ':23045 ' && echo "занят" || echo "свободен"
+```
+
+Открыть порт в фаерволе VPS (и в security group облака):
+
+```bash
+sudo ufw allow 23045/tcp
+```
+
+После запуска открой с телефона `http://IP_ВПС:23045`.
+
 ## Что умеет
 
 - проверяет 12- или 24-словную мнемонику TON;
@@ -63,3 +100,28 @@ npm test
 ```
 
 Веб-сервер в обычном режиме запускается через Waitress. Для облачного деплоя (Render) используется Gunicorn и переменные `HOST`/`PORT`.
+
+### Автозапуск через systemd
+
+```bash
+sudo tee /etc/systemd/system/tonfinder.service >/dev/null <<'UNIT'
+[Unit]
+Description=TONfinder
+After=network.target
+
+[Service]
+WorkingDirectory=/root/TON-Brute
+Environment=TONFINDER_HOST=0.0.0.0
+Environment=TONFINDER_PORT=23045
+ExecStart=/root/TON-Brute/.venv/bin/python /root/TON-Brute/app.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now tonfinder
+```
+
+Замените `/root/TON-Brute` на свой путь и `23045` на свободный порт.
