@@ -74,7 +74,8 @@ fi
 NEED_BUILD=0
 if [ ! -f "$REPO/dist/auto-bridge.js" ]; then
   NEED_BUILD=1
-elif [ "$REPO/src/auto-bridge.ts" -nt "$REPO/dist/auto-bridge.js" ]; then
+elif [ "$REPO/src/auto-bridge.ts" -nt "$REPO/dist/auto-bridge.js" ] \
+  || [ "$REPO/src/recovery.ts" -nt "$REPO/dist/auto-bridge.js" ]; then
   NEED_BUILD=1
 fi
 if [ "$NEED_BUILD" = "1" ]; then
