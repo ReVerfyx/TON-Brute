@@ -130,18 +130,26 @@ npm test
 
 Веб-сервер в обычном режиме запускается через Waitress. Для облачного деплоя (Render) используется Gunicorn и переменные `HOST`/`PORT`.
 
-### Автозапуск через systemd
+### Автозапуск и работа 24/7 через systemd
+
+Сначала останови ручные запуски, чтобы не было конфликта порта:
 
 ```bash
+cd ~/TON-Brute
+./stop.sh
 sudo tee /etc/systemd/system/tonfinder.service >/dev/null <<'UNIT'
 [Unit]
 Description=TONfinder
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
+Type=simple
 WorkingDirectory=/root/TON-Brute
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=/root/TON-Brute/start.sh
 Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
@@ -151,4 +159,21 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now tonfinder
 ```
 
-`start.sh` берёт IP и порт из `settings.json` (по умолчанию `0.0.0.0:23045`). Если нужен другой путь, замените `/root/TON-Brute`.
+Проверка и логи:
+
+```bash
+systemctl status tonfinder --no-pager
+systemctl is-enabled tonfinder     # enabled = стартует при загрузке
+journalctl -u tonfinder -f         # живой лог, Ctrl+C для выхода
+```
+
+Обновление кода:
+
+```bash
+cd /root/TON-Brute
+git pull
+./setup.sh                          # если менялись зависимости
+sudo systemctl restart tonfinder
+```
+
+`Restart=always` поднимает сервис после падения, `enable` — после перезагрузки VPS. Порт и IP берутся из `settings.json` (по умолчанию `0.0.0.0:23045`); при смене порта в интерфейсе перезапусти сервис: `sudo systemctl restart tonfinder`.
