@@ -13,6 +13,7 @@ import requests
 from app import (
     DEFAULT_VERSIONS,
     _format_telegram_message,
+    _all_api_keys,
     _is_alive_wallet,
     _load_settings,
     _parse_words,
@@ -68,9 +69,18 @@ def main() -> None:
         notify_enabled = notify_raw.lower() in ("1", "true", "yes")
     else:
         notify_enabled = bool(settings.get("notify_enabled", False))
-    api_key = (
-        os.environ.get("TONCENTER_API_KEY") or settings.get("api_key", "")
-    ).strip()
+    keys = _all_api_keys(settings)
+    env_keys = os.environ.get("TONFINDER_API_KEYS", "")
+    extra_keys = [key.strip() for key in env_keys.replace(",", "\n").split("\n") if key.strip()]
+    if extra_keys:
+        keys = extra_keys + [key for key in keys if key not in extra_keys]
+    legacy_key = os.environ.get("TONCENTER_API_KEY", "").strip()
+    if legacy_key and legacy_key not in keys:
+        keys.insert(0, legacy_key)
+    api_key = keys[0] if keys else ""
+    scanner_env = dict(os.environ)
+    if keys:
+        scanner_env["TONFINDER_API_KEYS"] = ",".join(keys)
 
     network = str(settings.get("scan_network", "mainnet"))
     if network not in {"mainnet", "testnet"}:
@@ -99,7 +109,7 @@ def main() -> None:
         print("  [WARN] Bot token или User ID не настроены.")
         print("  Сообщения в Telegram отправляться не будут.")
     print(f"  Уведомления Telegram: {'ON' if notify_enabled else 'OFF'}")
-    print(f"  Сеть: {network} | версии: {versions_arg} | слов: {words} | лимит: {max_checks}")
+    print(f"  Сеть: {network} | версии: {versions_arg} | слов: {words} | ключей: {len(keys)} | лимит: {max_checks}")
 
     restart_delay = 3
     shutdown = False
@@ -145,6 +155,7 @@ def main() -> None:
             text=True,
             encoding="utf-8",
             cwd=BASE_DIR,
+            env=scanner_env,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
 

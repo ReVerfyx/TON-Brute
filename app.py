@@ -36,7 +36,7 @@ IS_RENDER = bool(os.environ.get("RENDER"))
 HOST_RE = re.compile(r"^[A-Za-z0-9._:\-]*$")
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 23045
-APP_VERSION = "2026-12-06.6"
+APP_VERSION = "2026-12-06.7"
 
 
 def _cleanup_process(p: subprocess.Popen | None) -> None:
@@ -84,6 +84,7 @@ class ScanSession:
         rps: float = 0.0,
         concurrency: int = 0,
         words: str = "24",
+        key_count: int = 0,
     ) -> None:
         self.network = network
         self.api_key = api_key
@@ -93,6 +94,7 @@ class ScanSession:
         self.rps = rps
         self.concurrency = concurrency
         self.words = words
+        self.key_count = key_count
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
         self.clients: set[queue.Queue] = set()
@@ -124,6 +126,7 @@ class ScanSession:
                 "requestsPerSec": self.rps,
                 "concurrency": self.concurrency,
                 "words": self.words,
+                "apiKeys": self.key_count,
             }, ensure_ascii=False))
             if self.last is not None:
                 item.put(json.dumps(self.last, ensure_ascii=False))
@@ -378,8 +381,9 @@ def create_app(testing: bool = False) -> Flask:
             "has_token": bool(data.get("bot_token", "")),
             "server_host": data.get("server_host", ""),
             "server_port": data.get("server_port", ""),
-            "api_key": _mask_token(data.get("api_key", "")),
-            "has_api_key": bool(data.get("api_key", "")),
+            "api_key": _mask_token((_all_api_keys(data) or [""])[0]),
+            "has_api_key": bool(_all_api_keys(data)),
+            "api_keys_count": len(_all_api_keys(data)),
             "scan_network": data.get("scan_network", "mainnet"),
             "scan_max_checks": data.get("scan_max_checks", "0"),
             "scan_rps": data.get("scan_rps", "0"),
@@ -413,6 +417,7 @@ def create_app(testing: bool = False) -> Flask:
         server_host = payload.get("server_host", None)
         server_port = payload.get("server_port", None)
         api_key = payload.get("api_key", None)
+        api_keys = payload.get("api_keys", None)
         scan_network = payload.get("scan_network", None)
         scan_max_checks = payload.get("scan_max_checks", None)
         scan_rps = payload.get("scan_rps", None)
@@ -430,6 +435,23 @@ def create_app(testing: bool = False) -> Flask:
 
         if api_key is not None and not isinstance(api_key, str):
             return _error("Неверный API-ключ.", 400)
+
+        parsed_keys: list[str] | None = None
+        if api_keys is not None:
+            if isinstance(api_keys, (list, tuple)):
+                raw_keys = [str(key) for key in api_keys]
+            elif isinstance(api_keys, str):
+                raw_keys = api_keys.replace("\r", "\n").replace(",", "\n").split("\n")
+            else:
+                return _error("Неверный список API-ключей.", 400)
+            cleaned: list[str] = []
+            for key in raw_keys:
+                key = key.strip()
+                if key and key not in cleaned:
+                    cleaned.append(key)
+            if len(cleaned) > 50:
+                return _error("Слишком много API-ключей (максимум 50).", 400)
+            parsed_keys = cleaned
 
         if scan_network is not None and scan_network not in {"mainnet", "testnet"}:
             return _error("Неверная сеть сканера.", 400)
@@ -504,6 +526,10 @@ def create_app(testing: bool = False) -> Flask:
             current["server_port"] = str(server_port).strip()
         if api_key is not None and api_key.strip():
             current["api_key"] = api_key.strip()
+        if parsed_keys is not None:
+            current["api_keys"] = parsed_keys
+            if parsed_keys:
+                current["api_key"] = ""
         if scan_network is not None:
             current["scan_network"] = scan_network
         if scan_max_checks is not None:
@@ -532,8 +558,9 @@ def create_app(testing: bool = False) -> Flask:
             "has_token": bool(current.get("bot_token", "")),
             "server_host": current.get("server_host", ""),
             "server_port": current.get("server_port", ""),
-            "api_key": _mask_token(current.get("api_key", "")),
-            "has_api_key": bool(current.get("api_key", "")),
+            "api_key": _mask_token((_all_api_keys(current) or [""])[0]),
+            "has_api_key": bool(_all_api_keys(current)),
+            "api_keys_count": len(_all_api_keys(current)),
             "scan_network": current.get("scan_network", "mainnet"),
             "scan_max_checks": current.get("scan_max_checks", "0"),
             "scan_rps": current.get("scan_rps", "0"),
@@ -598,10 +625,14 @@ def create_app(testing: bool = False) -> Flask:
         rps: str = "0",
         concurrency: str = "0",
         words: str = "24",
+        keys: list[str] | None = None,
     ) -> subprocess.Popen | None:
         node_bin = _find_node()
         if node_bin is None:
             return None
+        env = dict(os.environ)
+        if keys:
+            env["TONFINDER_API_KEYS"] = ",".join(keys)
         try:
             return subprocess.Popen(
                 [
@@ -621,6 +652,7 @@ def create_app(testing: bool = False) -> Flask:
                 text=True,
                 encoding="utf-8",
                 cwd=BASE_DIR,
+                env=env,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
         except OSError:
@@ -662,7 +694,8 @@ def create_app(testing: bool = False) -> Flask:
                     )
 
                 settings_data = _load_settings()
-                api_key_arg = settings_data.get("api_key", "")
+                keys = _all_api_keys(settings_data)
+                api_key_arg = keys[0] if keys else ""
 
                 versions = _normalize_versions(
                     request.args.get("versions") or str(settings_data.get("wallet_versions", ""))
@@ -693,6 +726,7 @@ def create_app(testing: bool = False) -> Flask:
                         rps_arg,
                         concurrency_arg,
                         words_arg,
+                        keys,
                     )
 
                 session = ScanSession(
@@ -704,6 +738,7 @@ def create_app(testing: bool = False) -> Flask:
                     rps_value,
                     concurrency_value,
                     words_arg,
+                    len(keys),
                 )
                 if not session.start():
                     node_bin = _find_node()
@@ -1016,6 +1051,7 @@ def _load_settings() -> dict[str, Any]:
         "user_id": "",
         "notify_enabled": False,
         "api_key": "",
+        "api_keys": [],
         "server_host": "",
         "server_port": "",
         "scan_network": "mainnet",
@@ -1120,6 +1156,25 @@ def _parse_words(value: Any) -> list[str] | None:
     if not parts or any(part not in {"12", "24"} for part in parts):
         return None
     return [words for words in ("12", "24") if words in parts]
+
+
+def _all_api_keys(settings: dict[str, Any]) -> list[str]:
+    stored = settings.get("api_keys")
+    if isinstance(stored, (list, tuple)):
+        candidates = [str(key) for key in stored]
+    elif isinstance(stored, str):
+        candidates = stored.replace("\r", "\n").replace(",", "\n").split("\n")
+    else:
+        candidates = []
+    legacy = str(settings.get("api_key") or "").strip()
+    if legacy:
+        candidates.append(legacy)
+    result: list[str] = []
+    for key in candidates:
+        key = key.strip()
+        if key and key not in result:
+            result.append(key)
+    return result
 
 
 def _has_balance(wallet: dict[str, Any]) -> bool:

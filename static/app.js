@@ -51,7 +51,7 @@
     scanMaxChecks: $("scanMaxChecks"),
     scanRps: $("scanRps"),
     scanWords: $("scanWords"),
-    apiKey: $("apiKey"),
+    apiKeys: $("apiKeys"),
     serverHost: $("serverHost"),
     serverPort: $("serverPort"),
     findPort: $("findPort"),
@@ -400,7 +400,10 @@
         el.autoCurrentSeedText.textContent = "Готов...";
         if (data.intervalMs) el.autoInterval.textContent = data.intervalMs;
         if (typeof data.apiKey === "boolean") {
-          el.apiChip.textContent = data.apiKey ? "API: ключ" : "API: без ключа";
+          const n = data.apiKeys || 1;
+          el.apiChip.textContent = data.apiKey
+            ? "API: " + (n > 1 ? n + " ключей" : "ключ")
+            : "API: без ключа";
         }
         break;
       case "result":
@@ -413,6 +416,9 @@
         break;
       case "rate_limited":
         showStatus("Лимит запросов: пауза " + (data.backoffMs || "?") + " мс");
+        break;
+      case "key_disabled":
+        showStatus("Один API-ключ отключён, осталось: " + (data.apiKeys ?? 0));
         break;
       case "stopped": {
         state.running = false;
@@ -576,7 +582,9 @@
     el.tgSendSeed.checked = !!data.tg_send_seed;
     el.tgSendAddresses.checked = data.tg_send_addresses !== false;
     el.tgSendBalance.checked = data.tg_send_balance !== false;
-    el.apiKey.placeholder = data.has_api_key ? data.api_key : "вставьте API-ключ";
+    el.apiKeys.placeholder = data.api_keys_count
+      ? "Сохранено ключей: " + data.api_keys_count + " — вставь новые, чтобы заменить"
+      : "вставьте один или несколько ключей";
     el.scanNetwork.value = data.scan_network || "mainnet";
     el.scanMaxChecks.value = data.scan_max_checks || "0";
     el.scanRps.value = data.scan_rps && data.scan_rps !== "0" ? data.scan_rps : "";
@@ -599,7 +607,9 @@
     state.versions = selectedVersions();
     refreshRunInfo();
     el.netChip.innerHTML = '<span class="chip-dot"></span>' + state.network;
-    el.apiChip.textContent = data.has_api_key ? "API: ключ" : "API: без ключа";
+    el.apiChip.textContent = data.has_api_key
+      ? (data.api_keys_count > 1 ? "API: " + data.api_keys_count + " ключей" : "API: ключ")
+      : "API: без ключа";
     loadServerInfo();
   }
 
@@ -639,10 +649,10 @@
     };
     const bv = el.botToken.value.trim();
     const uv = el.userId.value.trim();
-    const ak = el.apiKey.value.trim();
+    const ak = el.apiKeys.value.trim();
     if (bv) body.bot_token = bv;
     if (uv) body.user_id = uv;
-    if (ak) body.api_key = ak;
+    if (ak) body.api_keys = ak;
 
     const resp = await fetch("/api/settings", {
       method: "POST",
@@ -665,7 +675,7 @@
     try {
       const data = await persistSettings();
       el.botToken.value = "";
-      el.apiKey.value = "";
+      el.apiKeys.value = "";
       applySettings(data);
       const target = state.tab === "telegram" ? el.tgStatus : el.settingsStatus;
       showMessage(target, "Сохранено. Новые сеть, версии и лимит применятся при следующем запуске; IP и порт — после перезапуска.", true);

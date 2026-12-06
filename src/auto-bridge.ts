@@ -113,7 +113,6 @@ function clamp(value: number, min: number, max: number): number {
 
 async function main(): Promise<void> {
   const network = (process.argv[2] as Network) || "mainnet";
-  const apiKey = process.argv[3] || "";
   const maxChecks = parseInt(process.argv[4] || "0", 10) || Infinity;
   const allowedVersions = new Set(
     (process.argv[5] || "V3R2,V4R2,V5R1")
@@ -127,15 +126,40 @@ async function main(): Promise<void> {
     .filter((value): value is 12 | 24 => value === 12 || value === 24);
   if (allowedWordCounts.length === 0) allowedWordCounts.push(24);
 
-  const baseRps = clamp(
-    parseFloat(process.argv[6] || "0") || (apiKey ? 9 : 1),
+  const envKeys = (process.env.TONFINDER_API_KEYS || "")
+    .split(",")
+    .map((key) => key.trim())
+    .filter(Boolean);
+  const keys = Array.from(
+    new Set([...envKeys, process.argv[3] || ""].filter(Boolean)),
+  );
+  const perKeyRps = clamp(
+    parseFloat(process.argv[6] || "0") || (keys.length > 0 ? 9 : 1),
     0.5,
     50,
   );
-  let requestsPerSec = baseRps;
+
+  interface KeySlot {
+    key: string;
+    rps: number;
+    nextAt: number;
+    cooldownUntil: number;
+    authFails: number;
+    dead: boolean;
+  }
+
+  const slots: KeySlot[] = (keys.length > 0 ? keys : [""]).map((key) => ({
+    key,
+    rps: keys.length > 0 ? perKeyRps : 1,
+    nextAt: 0,
+    cooldownUntil: 0,
+    authFails: 0,
+    dead: false,
+  }));
+
   const concurrency = clamp(
     parseInt(process.argv[7] || "0", 10) ||
-      Math.max(2, Math.min(24, Math.ceil(baseRps * 0.8))),
+      Math.max(2, Math.ceil(perKeyRps * 0.8) * slots.length),
     1,
     64,
   );
@@ -144,29 +168,38 @@ async function main(): Promise<void> {
   let found = 0;
   let authErrors = 0;
   let pending = 0;
-  let lastRateLimitAt = 0;
-  let pauseUntil = 0;
-  let nextRequestAt = 0;
+  let rr = 0;
+  let lastRecoveryAt = Date.now();
   const startTime = Date.now();
   const state = loadState();
+
+  const aliveKeys = () => slots.filter((slot) => !slot.dead).length;
 
   output({
     type: "started",
     network,
-    intervalMs: Math.round(1000 / requestsPerSec),
-    apiKey: !!apiKey,
+    intervalMs: Math.round(1000 / perKeyRps),
+    apiKey: keys.length > 0,
+    apiKeys: slots.length,
     maxChecks: maxChecks === Infinity ? 0 : maxChecks,
     nonce: state.nonce,
-    requestsPerSec,
+    requestsPerSec: perKeyRps,
+    totalRequestsPerSec: perKeyRps * slots.length,
     concurrency,
     words: allowedWordCounts,
   });
 
   const progressTimer = setInterval(() => {
-    if (requestsPerSec < baseRps && Date.now() - lastRateLimitAt > 30_000) {
-      requestsPerSec = Math.min(baseRps, requestsPerSec + 0.5);
+    const now = Date.now();
+    if (now - lastRecoveryAt > 30_000) {
+      lastRecoveryAt = now;
+      for (const slot of slots) {
+        if (!slot.dead && slot.rps < perKeyRps) {
+          slot.rps = Math.min(perKeyRps, slot.rps + 0.5);
+        }
+      }
     }
-    const elapsed = (Date.now() - startTime) / 1000;
+    const elapsed = (now - startTime) / 1000;
     output({
       type: "progress",
       checked,
@@ -176,25 +209,53 @@ async function main(): Promise<void> {
       elapsed: Math.round(elapsed),
       intervalMs: checked > 0 ? Math.round((elapsed * 1000) / checked) : 0,
       authErrors,
+      apiKeys: aliveKeys(),
     });
   }, 3000);
 
-  async function acquireSlot(): Promise<void> {
-    const pauseLeft = pauseUntil - Date.now();
-    if (pauseLeft > 0) await delay(pauseLeft);
-    const now = Date.now();
-    nextRequestAt = Math.max(nextRequestAt, now);
-    const slot = nextRequestAt;
-    nextRequestAt += 1000 / requestsPerSec;
-    const wait = slot - now;
-    if (wait > 0) await delay(wait);
+  async function acquireSlot(): Promise<KeySlot | null> {
+    for (;;) {
+      const alive = slots.filter((slot) => !slot.dead);
+      if (alive.length === 0) return null;
+      const now = Date.now();
+      let best = alive[0];
+      let bestAt = 0;
+      for (let i = 0; i < alive.length; i++) {
+        const slot = alive[(rr + i) % alive.length];
+        const at = Math.max(now, slot.nextAt, slot.cooldownUntil);
+        if (i === 0 || at < bestAt) {
+          best = slot;
+          bestAt = at;
+        }
+        if (at <= now) break;
+      }
+      const wait = Math.max(0, bestAt - now);
+      if (wait <= 0) {
+        best.nextAt = now + 1000 / best.rps;
+        rr = (rr + 1) % slots.length;
+        return best;
+      }
+      await delay(Math.min(wait, 250));
+    }
   }
 
-  function noteRateLimit(): void {
-    lastRateLimitAt = Date.now();
-    requestsPerSec = Math.max(0.5, requestsPerSec / 2);
-    pauseUntil = Date.now() + 2000;
-    output({ type: "rate_limited", backoffMs: 2000, requestsPerSec });
+  function noteRateLimit(slot: KeySlot): void {
+    slot.rps = Math.max(0.5, slot.rps / 2);
+    slot.cooldownUntil = Date.now() + 2000;
+    output({
+      type: "rate_limited",
+      backoffMs: 2000,
+      requestsPerSec: slot.rps,
+      apiKeys: aliveKeys(),
+    });
+  }
+
+  function noteAuthError(slot: KeySlot): void {
+    slot.authFails++;
+    if (slot.authFails >= 3) {
+      slot.dead = true;
+      output({ type: "key_disabled", apiKeys: aliveKeys() });
+    }
   }
 
   async function worker(): Promise<void> {
@@ -240,19 +301,28 @@ async function main(): Promise<void> {
 
         const results = await Promise.all(
           derived.map(async (wallet) => {
-            await acquireSlot();
-            return checkWallet(wallet, network, apiKey || undefined);
+            const slot = await acquireSlot();
+            if (slot === null) return null;
+            const result = await checkWallet(wallet, network, slot.key || undefined);
+            return { result, slot };
           }),
         );
 
-        let sawRateLimit = false;
-        mapped = results.map((result) => {
+        mapped = [];
+        let usable = 0;
+        for (const entry of results) {
+          if (entry === null) continue;
+          usable++;
+          const { result, slot } = entry;
           if (result.error) {
             if (isAuthError(result.error)) {
               authErrors++;
+              noteAuthError(slot);
             } else if (isRateLimitError(result.error)) {
-              sawRateLimit = true;
+              noteRateLimit(slot);
             }
+          } else {
+            slot.authFails = 0;
           }
           try {
             if (parseFloat(result.balanceTon || "0") > 0) hasBalance = true;
@@ -267,7 +337,7 @@ async function main(): Promise<void> {
           ) {
             hasAssets = true;
           }
-          return {
+          mapped.push({
             version: result.version,
             nonBounceable: result.nonBounceable,
             bounceable: result.bounceable,
@@ -282,9 +352,13 @@ async function main(): Promise<void> {
             jettonSymbols: result.jettonSymbols,
             eventCount: result.eventCount,
             lastActivity: result.lastActivity,
-          };
-        });
-        if (sawRateLimit) noteRateLimit();
+          });
+        }
+        if (usable === 0) {
+          output({ type: "fatal", error: "Все API-ключи недоступны." });
+          running = false;
+          break;
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Неизвестная ошибка";
         output({ type: "error", error: msg });

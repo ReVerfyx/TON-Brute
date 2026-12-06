@@ -520,3 +520,42 @@ def test_settings_accepts_mixed_word_mode():
             settings_path.unlink(missing_ok=True)
         else:
             settings_path.write_bytes(backup)
+
+
+def test_all_api_keys_reads_pool_and_legacy():
+    from app import _all_api_keys
+
+    assert _all_api_keys({"api_keys": ["a", "b", "a"]}) == ["a", "b"]
+    assert _all_api_keys({"api_keys": [], "api_key": "x"}) == ["x"]
+    assert _all_api_keys({"api_keys": "a\nb", "api_key": ""}) == ["a", "b"]
+    assert _all_api_keys({"api_keys": [], "api_key": ""}) == []
+
+
+def test_settings_saves_multiple_keys_without_leaking():
+    client, headers = csrf_client()
+    settings_path = Path(__file__).resolve().parents[1] / "settings.json"
+    backup = settings_path.read_bytes() if settings_path.exists() else None
+    try:
+        response = client.post(
+            "/api/settings",
+            json={
+                "notify_enabled": False,
+                "api_keys": "mainnet-key-one-1234567890\nmainnet-key-two-1234567890",
+            },
+            headers=headers,
+        )
+        assert response.status_code == 200
+        body = response.get_json()
+        assert body["api_keys_count"] == 2
+        assert body["has_api_key"] is True
+        text = response.get_data(as_text=True)
+        assert "mainnet-key-one-1234567890" not in text
+        assert "mainnet-key-two-1234567890" not in text
+
+        reloaded = client.get("/api/settings").get_json()
+        assert reloaded["api_keys_count"] == 2
+    finally:
+        if backup is None:
+            settings_path.unlink(missing_ok=True)
+        else:
+            settings_path.write_bytes(backup)
