@@ -477,3 +477,46 @@ def test_telegram_notification_sends_for_history_only_wallet(monkeypatch):
 
     assert status == "сообщение отправлено"
     assert "история: есть" in sent["text"]
+
+
+def test_parse_words_modes():
+    from app import _parse_words
+
+    assert _parse_words("24") == ["24"]
+    assert _parse_words("12") == ["12"]
+    assert _parse_words("12,24") == ["12", "24"]
+    assert _parse_words("24,12") == ["12", "24"]
+    assert _parse_words(" 12 , 24 ") == ["12", "24"]
+    assert _parse_words("15") is None
+    assert _parse_words("") is None
+
+
+def test_settings_rejects_bad_word_mode():
+    client, headers = csrf_client()
+    response = client.post(
+        "/api/settings",
+        json={"notify_enabled": False, "scan_words": "15"},
+        headers=headers,
+    )
+    assert response.status_code == 400
+
+
+def test_settings_accepts_mixed_word_mode():
+    client, headers = csrf_client()
+    settings_path = Path(__file__).resolve().parents[1] / "settings.json"
+    backup = settings_path.read_bytes() if settings_path.exists() else None
+    try:
+        response = client.post(
+            "/api/settings",
+            json={"notify_enabled": False, "scan_words": "12,24"},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        assert response.get_json()["scan_words"] == "12,24"
+        reloaded = client.get("/api/settings").get_json()
+        assert reloaded["scan_words"] == "12,24"
+    finally:
+        if backup is None:
+            settings_path.unlink(missing_ok=True)
+        else:
+            settings_path.write_bytes(backup)

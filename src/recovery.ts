@@ -106,8 +106,8 @@ export async function deriveWallets(
   }));
 }
 
-export async function generateMnemonic(): Promise<string[]> {
-  return mnemonicNew(24);
+export async function generateMnemonic(words: 12 | 24 = 24): Promise<string[]> {
+  return mnemonicNew(words);
 }
 
 interface AssetInfo {

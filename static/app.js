@@ -49,6 +49,7 @@
     verV5R1: $("verV5R1"),
     scanNetwork: $("scanNetwork"),
     scanMaxChecks: $("scanMaxChecks"),
+    scanWords: $("scanWords"),
     apiKey: $("apiKey"),
     serverHost: $("serverHost"),
     serverPort: $("serverPort"),
@@ -577,6 +578,7 @@
     el.apiKey.placeholder = data.has_api_key ? data.api_key : "вставьте API-ключ";
     el.scanNetwork.value = data.scan_network || "mainnet";
     el.scanMaxChecks.value = data.scan_max_checks || "0";
+    el.scanWords.value = data.scan_words || "24";
     el.serverHost.value = data.server_host || "";
     el.serverPort.value = data.server_port || "";
     el.serverHost.placeholder = data.active_host || "0.0.0.0";
@@ -624,6 +626,7 @@
       notify_enabled: el.notifyEnabled.checked,
       scan_network: el.scanNetwork.value,
       scan_max_checks: el.scanMaxChecks.value.trim() || "0",
+      scan_words: el.scanWords.value,
       wallet_versions: versions.join(","),
       tg_send_seed: el.tgSendSeed.checked,
       tg_send_addresses: el.tgSendAddresses.checked,

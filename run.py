@@ -15,6 +15,7 @@ from app import (
     _format_telegram_message,
     _is_alive_wallet,
     _load_settings,
+    _parse_words,
     _normalize_versions,
 )
 
@@ -78,6 +79,7 @@ def main() -> None:
     if not versions:
         versions = _normalize_versions(DEFAULT_VERSIONS)
     versions_arg = ",".join(versions)
+    words = ",".join(_parse_words(settings.get("scan_words", "24")) or ["24"])
 
     max_checks = str(settings.get("scan_max_checks", "0") or "0")
     if os.environ.get("TONFINDER_MAX_CHECKS", "").strip():
@@ -97,7 +99,7 @@ def main() -> None:
         print("  [WARN] Bot token или User ID не настроены.")
         print("  Сообщения в Telegram отправляться не будут.")
     print(f"  Уведомления Telegram: {'ON' if notify_enabled else 'OFF'}")
-    print(f"  Сеть: {network} | версии: {versions_arg} | лимит: {max_checks}")
+    print(f"  Сеть: {network} | версии: {versions_arg} | слов: {words} | лимит: {max_checks}")
 
     restart_delay = 3
     shutdown = False
@@ -121,7 +123,17 @@ def main() -> None:
             "last_stats_idx": 0,
         }
 
-        args = ["node", str(BRIDGE_PATH), network, api_key, max_checks, versions_arg]
+        args = [
+            "node",
+            str(BRIDGE_PATH),
+            network,
+            api_key,
+            max_checks,
+            versions_arg,
+            "0",
+            "0",
+            words,
+        ]
 
         print("[START] Запуск сканера...")
         print()

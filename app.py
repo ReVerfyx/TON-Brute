@@ -36,7 +36,7 @@ IS_RENDER = bool(os.environ.get("RENDER"))
 HOST_RE = re.compile(r"^[A-Za-z0-9._:\-]*$")
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 23045
-APP_VERSION = "2026-12-06.4"
+APP_VERSION = "2026-12-06.5"
 
 
 def _cleanup_process(p: subprocess.Popen | None) -> None:
@@ -83,6 +83,7 @@ class ScanSession:
         start_fn,
         rps: float = 0.0,
         concurrency: int = 0,
+        words: str = "24",
     ) -> None:
         self.network = network
         self.api_key = api_key
@@ -91,6 +92,7 @@ class ScanSession:
         self.start_fn = start_fn
         self.rps = rps
         self.concurrency = concurrency
+        self.words = words
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
         self.clients: set[queue.Queue] = set()
@@ -121,6 +123,7 @@ class ScanSession:
                 "paused": self.paused,
                 "requestsPerSec": self.rps,
                 "concurrency": self.concurrency,
+                "words": self.words,
             }, ensure_ascii=False))
             if self.last is not None:
                 item.put(json.dumps(self.last, ensure_ascii=False))
@@ -381,6 +384,7 @@ def create_app(testing: bool = False) -> Flask:
             "scan_max_checks": data.get("scan_max_checks", "0"),
             "scan_rps": data.get("scan_rps", "0"),
             "scan_concurrency": data.get("scan_concurrency", "0"),
+            "scan_words": data.get("scan_words", "24"),
             "wallet_versions": data.get("wallet_versions", DEFAULT_VERSIONS),
             "tg_send_seed": bool(data.get("tg_send_seed", False)),
             "tg_send_addresses": bool(data.get("tg_send_addresses", True)),
@@ -413,6 +417,7 @@ def create_app(testing: bool = False) -> Flask:
         scan_max_checks = payload.get("scan_max_checks", None)
         scan_rps = payload.get("scan_rps", None)
         scan_concurrency = payload.get("scan_concurrency", None)
+        scan_words = payload.get("scan_words", None)
         wallet_versions = payload.get("wallet_versions", None)
         tg_send_seed = payload.get("tg_send_seed", None)
         tg_send_addresses = payload.get("tg_send_addresses", None)
@@ -452,6 +457,12 @@ def create_app(testing: bool = False) -> Flask:
                 return _error("Неверное число потоков.", 400)
             if parsed_conc < 0 or parsed_conc > 64:
                 return _error("Потоков: от 0 до 64.", 400)
+
+        parsed_words: list[str] | None = None
+        if scan_words is not None:
+            parsed_words = _parse_words(scan_words)
+            if parsed_words is None:
+                return _error("Длина фразы: 12, 24 или 12,24.", 400)
 
         normalized_versions: list[str] | None = None
         if wallet_versions is not None:
@@ -501,6 +512,8 @@ def create_app(testing: bool = False) -> Flask:
             current["scan_rps"] = str(float(str(scan_rps).strip() or "0"))
         if scan_concurrency is not None:
             current["scan_concurrency"] = str(int(str(scan_concurrency).strip() or "0"))
+        if parsed_words is not None:
+            current["scan_words"] = ",".join(parsed_words)
         if normalized_versions is not None:
             current["wallet_versions"] = ",".join(normalized_versions)
         if tg_send_seed is not None:
@@ -525,6 +538,7 @@ def create_app(testing: bool = False) -> Flask:
             "scan_max_checks": current.get("scan_max_checks", "0"),
             "scan_rps": current.get("scan_rps", "0"),
             "scan_concurrency": current.get("scan_concurrency", "0"),
+            "scan_words": current.get("scan_words", "24"),
             "wallet_versions": current.get("wallet_versions", DEFAULT_VERSIONS),
             "tg_send_seed": bool(current.get("tg_send_seed", False)),
             "tg_send_addresses": bool(current.get("tg_send_addresses", True)),
@@ -583,6 +597,7 @@ def create_app(testing: bool = False) -> Flask:
         versions: str,
         rps: str = "0",
         concurrency: str = "0",
+        words: str = "24",
     ) -> subprocess.Popen | None:
         node_bin = _find_node()
         if node_bin is None:
@@ -598,6 +613,7 @@ def create_app(testing: bool = False) -> Flask:
                     versions,
                     rps,
                     concurrency,
+                    words,
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -665,6 +681,8 @@ def create_app(testing: bool = False) -> Flask:
                     concurrency_value = 0
                 rps_arg = str(rps_value) if rps_value > 0 else "0"
                 concurrency_arg = str(concurrency_value) if concurrency_value > 0 else "0"
+                words_value = _parse_words(settings_data.get("scan_words", "24")) or ["24"]
+                words_arg = ",".join(words_value)
 
                 def start_fn():
                     return _start_bridge_process(
@@ -674,6 +692,7 @@ def create_app(testing: bool = False) -> Flask:
                         versions_arg,
                         rps_arg,
                         concurrency_arg,
+                        words_arg,
                     )
 
                 session = ScanSession(
@@ -684,6 +703,7 @@ def create_app(testing: bool = False) -> Flask:
                     start_fn,
                     rps_value,
                     concurrency_value,
+                    words_arg,
                 )
                 if not session.start():
                     node_bin = _find_node()
@@ -1002,6 +1022,7 @@ def _load_settings() -> dict[str, Any]:
         "scan_max_checks": "0",
         "scan_rps": "0",
         "scan_concurrency": "0",
+        "scan_words": "24",
         "wallet_versions": DEFAULT_VERSIONS,
         "tg_send_seed": False,
         "tg_send_addresses": True,
@@ -1092,6 +1113,13 @@ def _normalize_versions(value: Any) -> list[str]:
         if version in VALID_VERSIONS and version not in result:
             result.append(version)
     return result
+
+
+def _parse_words(value: Any) -> list[str] | None:
+    parts = [part.strip() for part in str(value or "").split(",") if part.strip()]
+    if not parts or any(part not in {"12", "24"} for part in parts):
+        return None
+    return [words for words in ("12", "24") if words in parts]
 
 
 def _has_balance(wallet: dict[str, Any]) -> bool:

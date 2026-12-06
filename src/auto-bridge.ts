@@ -121,6 +121,11 @@ async function main(): Promise<void> {
       .map((v) => v.trim())
       .filter(Boolean),
   );
+  const allowedWordCounts = (process.argv[8] || "24")
+    .split(",")
+    .map((value) => parseInt(value.trim(), 10))
+    .filter((value): value is 12 | 24 => value === 12 || value === 24);
+  if (allowedWordCounts.length === 0) allowedWordCounts.push(24);
 
   const baseRps = clamp(
     parseFloat(process.argv[6] || "0") || (apiKey ? 8 : 1),
@@ -154,6 +159,7 @@ async function main(): Promise<void> {
     nonce: state.nonce,
     requestsPerSec,
     concurrency,
+    words: allowedWordCounts,
   });
 
   const progressTimer = setInterval(() => {
@@ -219,7 +225,10 @@ async function main(): Promise<void> {
       }> = [];
 
       try {
-        const words = await generateMnemonic();
+        const wordCount = allowedWordCounts.length === 1
+          ? allowedWordCounts[0]
+          : allowedWordCounts[Math.floor(Math.random() * allowedWordCounts.length)];
+        const words = await generateMnemonic(wordCount);
         phrase = words.join(" ");
         const derived = (await deriveWallets(words, network)).filter((wallet) =>
           allowedVersions.has(wallet.version),
