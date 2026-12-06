@@ -128,7 +128,7 @@ async function main(): Promise<void> {
   if (allowedWordCounts.length === 0) allowedWordCounts.push(24);
 
   const baseRps = clamp(
-    parseFloat(process.argv[6] || "0") || (apiKey ? 8 : 1),
+    parseFloat(process.argv[6] || "0") || (apiKey ? 9 : 1),
     0.5,
     50,
   );
