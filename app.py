@@ -36,7 +36,7 @@ IS_RENDER = bool(os.environ.get("RENDER"))
 HOST_RE = re.compile(r"^[A-Za-z0-9._:\-]*$")
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 23045
-APP_VERSION = "2026-12-06.3"
+APP_VERSION = "2026-12-06.4"
 
 
 def _cleanup_process(p: subprocess.Popen | None) -> None:
