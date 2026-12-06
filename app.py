@@ -1104,6 +1104,21 @@ def _has_balance(wallet: dict[str, Any]) -> bool:
         return False
 
 
+def _is_alive_wallet(wallet: dict[str, Any]) -> bool:
+    if _has_balance(wallet):
+        return True
+    if wallet.get("hasHistory"):
+        return True
+    try:
+        if int(wallet.get("nftCount") or 0) > 0:
+            return True
+        if int(wallet.get("jettonCount") or 0) > 0:
+            return True
+    except (ValueError, TypeError):
+        pass
+    return bool(wallet.get("extraCurrencies"))
+
+
 def _format_telegram_message(
     funded: list[dict[str, Any]],
     network: str,
@@ -1163,7 +1178,7 @@ def _send_telegram_notification(
     if network != "mainnet":
         return None
 
-    funded = [w for w in wallets if _has_balance(w)]
+    funded = [w for w in wallets if _is_alive_wallet(w)]
     if not funded:
         return None
 

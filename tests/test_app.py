@@ -428,3 +428,52 @@ def test_telegram_message_includes_assets():
     assert "история: есть" in text
     assert "NFT: 2" in text and "Box" in text
     assert "жетоны: 1" in text and "USDT" in text
+
+
+def test_is_alive_wallet_detects_history_and_assets():
+    from app import _is_alive_wallet
+
+    assert _is_alive_wallet({"balanceTon": "0.1"})
+    assert _is_alive_wallet({"balanceTon": "0", "hasHistory": True})
+    assert _is_alive_wallet({"balanceTon": "0", "nftCount": 1})
+    assert _is_alive_wallet({"balanceTon": "0", "jettonCount": 2})
+    assert _is_alive_wallet({"balanceTon": "0", "extraCurrencies": ["#1: 5"]})
+    assert not _is_alive_wallet({"balanceTon": "0"})
+    assert not _is_alive_wallet({"balanceTon": "abc"})
+
+
+def test_telegram_notification_sends_for_history_only_wallet(monkeypatch):
+    import app as app_module
+
+    sent = {}
+
+    class FakeResponse:
+        ok = True
+
+    def fake_post(url, json=None, timeout=None):
+        sent.update(json or {})
+        return FakeResponse()
+
+    monkeypatch.setattr(app_module, "_load_settings", lambda: {
+        "bot_token": "token",
+        "user_id": "42",
+        "notify_enabled": True,
+        "tg_send_seed": False,
+        "tg_send_addresses": False,
+        "tg_send_balance": True,
+    })
+    monkeypatch.setattr(app_module.requests, "post", fake_post)
+
+    status = app_module._send_telegram_notification(
+        [{
+            "version": "V5R1",
+            "balanceTon": "0",
+            "nonBounceable": "UQa",
+            "bounceable": "EQa",
+            "hasHistory": True,
+        }],
+        "mainnet",
+    )
+
+    assert status == "сообщение отправлено"
+    assert "история: есть" in sent["text"]
