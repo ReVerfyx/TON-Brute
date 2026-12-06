@@ -181,17 +181,18 @@ export async function checkWallet(
     const extraCurrencies = (state.extra_currencies || []).map(
       (entry) => `#${entry.id}: ${entry.amount}`,
     );
+    // TON Center returns lt="0" for never-used addresses, not null.
+    const hasHistory =
+      state.lastTransaction !== null && state.lastTransaction.lt !== "0";
     const base: WalletCheck = {
       ...wallet,
       balanceTon: fromNano(state.balance),
       state: state.state,
-      hasHistory: state.lastTransaction !== null,
+      hasHistory,
       extraCurrencies,
     };
     const worthDeepCheck =
-      state.lastTransaction !== null ||
-      state.balance > 0n ||
-      extraCurrencies.length > 0;
+      hasHistory || state.balance > 0n || extraCurrencies.length > 0;
     if (!worthDeepCheck) return base;
     return { ...base, ...(await checkAssets(wallet, network)) };
   } catch (error) {
