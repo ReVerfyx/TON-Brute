@@ -107,8 +107,17 @@ PY
 say ""
 say "Проверка http://127.0.0.1:$PORT/health"
 curl -s --max-time 8 "http://127.0.0.1:$PORT/health"; echo
-say "SSE (первые события, должно быть type=started):"
-curl -s -N --max-time 6 "http://127.0.0.1:$PORT/api/auto/start?network=mainnet&max_checks=0&versions=V3R2" | head -5
+RUNNING="$(curl -s --max-time 5 "http://127.0.0.1:$PORT/api/auto/status" 2>/dev/null || true)"
+case "$RUNNING" in
+  *'"running":true'*)
+    say "Сканер уже запущен — SSE-тест пропускаю, чтобы не мешать."
+    ;;
+  *)
+    say "SSE (первые события, должно быть type=started):"
+    curl -s -N --max-time 6 "http://127.0.0.1:$PORT/api/auto/start?network=mainnet&max_checks=0&versions=V3R2" | head -5
+    curl -s -X POST --max-time 5 "http://127.0.0.1:$PORT/api/auto/stop" >/dev/null 2>&1 || true
+    ;;
+esac
 hr
 OUT_IP="$(curl -s --max-time 5 https://api.ipify.org 2>/dev/null || true)"
 say "Готово. Открой на телефоне: http://${OUT_IP:-IP_СЕРВЕРА}:$PORT"
