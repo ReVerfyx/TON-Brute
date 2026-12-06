@@ -329,15 +329,16 @@
     }
   }
 
-  function connect() {
+  function connect(attachOnly) {
     closeStream();
-    const url =
+    let url =
       "/api/auto/start?network=" +
       encodeURIComponent(state.network) +
       "&max_checks=" +
       encodeURIComponent(state.maxChecks) +
       "&versions=" +
       encodeURIComponent(state.versions.join(","));
+    if (attachOnly) url += "&attach=1";
     const es = new EventSource(url);
     state.es = es;
     es.onmessage = onEvent;
@@ -451,7 +452,7 @@
     showStatus("Связь с сервером потеряна. Сканер продолжает работать, переподключение (" + state.reconnect + ")...");
     setTimeout(() => {
       state.retryPending = false;
-      if (state.running && !state.es) connect();
+      if (state.running && !state.es) connect(true);
     }, backoff);
   }
 
@@ -481,7 +482,7 @@
     setSpeed(0);
     setControls("running");
     hideStatus();
-    connect();
+    connect(false);
   }
 
   async function stopScan() {
@@ -725,6 +726,20 @@
     if (state.tab === "scan") drawChart();
   });
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (!state.running || state.retryPending) return;
+    state.reconnect = 0;
+    connect(true);
+  });
+
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted || !state.running) return;
+    state.reconnect = 0;
+    state.retryPending = false;
+    connect(true);
+  });
+
   async function boot() {
     setControls("idle");
     drawChart();
@@ -751,7 +766,7 @@
           state.retryPending = false;
           setControls(status.paused ? "paused" : "running");
           hideStatus();
-          connect();
+          connect(true);
         }
       }
     } catch {

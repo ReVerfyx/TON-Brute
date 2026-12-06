@@ -16,8 +16,6 @@ import {
 
 const STATE_FILE = join(process.cwd(), "state.json");
 const FOUND_FILE = join(process.cwd(), "found_wallets.txt");
-const MAX_INTERVAL = 30_000;
-const MIN_INTERVAL = 100;
 const MAX_QUEUE = 1_000;
 
 let running = true;
@@ -103,6 +101,16 @@ function isAuthError(err: string | undefined): boolean {
   return e.includes("401") || e.includes("unauthorized") || e.includes("api_key");
 }
 
+function isRateLimitError(err: string | undefined): boolean {
+  if (!err) return false;
+  const e = err.toLowerCase();
+  return e.includes("429") || e.includes("too many") || e.includes("rate limit");
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
 async function main(): Promise<void> {
   const network = (process.argv[2] as Network) || "mainnet";
   const apiKey = process.argv[3] || "";
@@ -114,25 +122,44 @@ async function main(): Promise<void> {
       .filter(Boolean),
   );
 
-  let intervalMs = apiKey ? 400 : 1200;
-  let consecutiveGood = 0;
-  let avgResponseMs = intervalMs;
+  const baseRps = clamp(
+    parseFloat(process.argv[6] || "0") || (apiKey ? 8 : 1),
+    0.5,
+    50,
+  );
+  let requestsPerSec = baseRps;
+  const concurrency = clamp(
+    parseInt(process.argv[7] || "0", 10) ||
+      Math.max(2, Math.min(24, Math.ceil(baseRps * 0.8))),
+    1,
+    64,
+  );
+
   let checked = 0;
   let found = 0;
   let authErrors = 0;
+  let pending = 0;
+  let lastRateLimitAt = 0;
+  let pauseUntil = 0;
+  let nextRequestAt = 0;
   const startTime = Date.now();
   const state = loadState();
 
   output({
     type: "started",
     network,
-    intervalMs,
+    intervalMs: Math.round(1000 / requestsPerSec),
     apiKey: !!apiKey,
     maxChecks: maxChecks === Infinity ? 0 : maxChecks,
     nonce: state.nonce,
+    requestsPerSec,
+    concurrency,
   });
 
   const progressTimer = setInterval(() => {
+    if (requestsPerSec < baseRps && Date.now() - lastRateLimitAt > 30_000) {
+      requestsPerSec = Math.min(baseRps, requestsPerSec + 0.5);
+    }
     const elapsed = (Date.now() - startTime) / 1000;
     output({
       type: "progress",
@@ -141,119 +168,120 @@ async function main(): Promise<void> {
       found,
       rate: elapsed > 0 ? (checked / elapsed) * 60 : 0,
       elapsed: Math.round(elapsed),
-      intervalMs,
+      intervalMs: checked > 0 ? Math.round((elapsed * 1000) / checked) : 0,
       authErrors,
     });
   }, 3000);
 
-  try {
-    while (running && checked < maxChecks) {
-      while (paused && running) {
-        await delay(500);
-      }
+  async function acquireSlot(): Promise<void> {
+    const pauseLeft = pauseUntil - Date.now();
+    if (pauseLeft > 0) await delay(pauseLeft);
+    const now = Date.now();
+    nextRequestAt = Math.max(nextRequestAt, now);
+    const slot = nextRequestAt;
+    nextRequestAt += 1000 / requestsPerSec;
+    const wait = slot - now;
+    if (wait > 0) await delay(wait);
+  }
+
+  function noteRateLimit(): void {
+    lastRateLimitAt = Date.now();
+    requestsPerSec = Math.max(0.5, requestsPerSec / 2);
+    pauseUntil = Date.now() + 2000;
+    output({ type: "rate_limited", backoffMs: 2000, requestsPerSec });
+  }
+
+  async function worker(): Promise<void> {
+    while (running) {
+      while (paused && running) await delay(250);
       if (!running) break;
+      if (maxChecks !== Infinity && checked + pending >= maxChecks) break;
+
+      pending++;
+      let phrase = "";
+      let hasBalance = false;
+      let mapped: Array<{
+        version: string;
+        nonBounceable: string;
+        bounceable: string;
+        balanceTon: string;
+        state?: string;
+        error?: string;
+      }> = [];
 
       try {
         const words = await generateMnemonic();
-        const phrase = words.join(" ");
-
+        phrase = words.join(" ");
         const derived = (await deriveWallets(words, network)).filter((wallet) =>
           allowedVersions.has(wallet.version),
         );
+        if (derived.length === 0) {
+          await delay(1000);
+          continue;
+        }
 
-        const mapped: Array<{
-          version: string;
-          nonBounceable: string;
-          bounceable: string;
-          balanceTon: string;
-          state?: string;
-          error?: string;
-        }> = [];
+        const results = await Promise.all(
+          derived.map(async (wallet) => {
+            await acquireSlot();
+            return checkWallet(wallet, network, apiKey || undefined);
+          }),
+        );
 
-        let hasBalance = false;
-
-        for (const wallet of derived) {
-          if (!running) break;
-
-          const t0 = Date.now();
-          const result = await checkWallet(wallet, network, apiKey || undefined);
-          const elapsedMs = Date.now() - t0;
-
-          avgResponseMs = avgResponseMs * 0.7 + elapsedMs * 0.3;
-
-          mapped.push({
+        let sawRateLimit = false;
+        mapped = results.map((result) => {
+          if (result.error) {
+            if (isAuthError(result.error)) {
+              authErrors++;
+            } else if (isRateLimitError(result.error)) {
+              sawRateLimit = true;
+            }
+          }
+          try {
+            if (parseFloat(result.balanceTon || "0") > 0) hasBalance = true;
+          } catch {
+            /* ignore */
+          }
+          return {
             version: result.version,
             nonBounceable: result.nonBounceable,
             bounceable: result.bounceable,
             balanceTon: result.balanceTon || "0",
             state: result.state,
             error: result.error,
-          });
+          };
+        });
+        if (sawRateLimit) noteRateLimit();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Неизвестная ошибка";
+        output({ type: "error", error: msg });
+      } finally {
+        pending--;
+      }
 
-          if (result.error) {
-            consecutiveGood = 0;
-            if (isAuthError(result.error)) {
-              authErrors++;
-            } else {
-              const errMsg = result.error.toLowerCase();
-              if (
-                errMsg.includes("429") ||
-                errMsg.includes("limit") ||
-                errMsg.includes("too many")
-              ) {
-                intervalMs = Math.min(Math.floor(intervalMs * 2.5), MAX_INTERVAL);
-                output({ type: "rate_limited", backoffMs: intervalMs });
-              } else {
-                intervalMs = Math.min(Math.floor(intervalMs * 1.5), MAX_INTERVAL);
-              }
-            }
-          } else {
-            consecutiveGood++;
-            if (consecutiveGood >= 3) {
-              const target = Math.max(
-                MIN_INTERVAL,
-                Math.floor(avgResponseMs * 1.3),
-              );
-              intervalMs = Math.max(target, Math.floor(intervalMs * 0.92));
-            }
-          }
+      if (!running) break;
+      checked++;
+      state.nonce++;
+      if (state.nonce % 20 === 0) saveState(state);
 
-          try {
-            const bal = parseFloat(result.balanceTon || "0");
-            if (bal > 0) hasBalance = true;
-          } catch {
-            /* ignore */
-          }
-
-          const waitMs = Math.max(intervalMs, Math.floor(avgResponseMs * 0.5));
-          await delay(waitMs);
-        }
-
-        if (!running) break;
-        checked++;
-        state.nonce++;
-        saveState(state);
-
+      if (phrase) {
         if (hasBalance) {
           found++;
           appendFound(
             `${new Date().toISOString()}|${phrase}|${JSON.stringify(mapped)}`,
           );
         }
-
         output({
           type: "result",
           mnemonic: phrase,
           wallets: mapped,
           hasBalance,
         });
-      } catch (err) {
-        consecutiveGood = 0;
-        intervalMs = Math.min(Math.floor(intervalMs * 1.5), MAX_INTERVAL);
-        const msg = err instanceof Error ? err.message : "Неизвестная ошибка";
-        output({ type: "error", error: msg });
       }
     }
+  }
+
+  try {
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
   } finally {
     clearInterval(progressTimer);
     saveState(state);

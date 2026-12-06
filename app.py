@@ -36,6 +36,7 @@ IS_RENDER = bool(os.environ.get("RENDER"))
 HOST_RE = re.compile(r"^[A-Za-z0-9._:\-]*$")
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 23045
+APP_VERSION = "2026-12-06.3"
 
 
 def _cleanup_process(p: subprocess.Popen | None) -> None:
@@ -80,12 +81,16 @@ class ScanSession:
         max_checks: int,
         versions: list[str],
         start_fn,
+        rps: float = 0.0,
+        concurrency: int = 0,
     ) -> None:
         self.network = network
         self.api_key = api_key
         self.max_checks = max_checks
         self.versions = versions
         self.start_fn = start_fn
+        self.rps = rps
+        self.concurrency = concurrency
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
         self.clients: set[queue.Queue] = set()
@@ -114,6 +119,8 @@ class ScanSession:
                 "network": self.network,
                 "versions": self.versions,
                 "paused": self.paused,
+                "requestsPerSec": self.rps,
+                "concurrency": self.concurrency,
             }, ensure_ascii=False))
             if self.last is not None:
                 item.put(json.dumps(self.last, ensure_ascii=False))
@@ -176,6 +183,8 @@ class ScanSession:
                 "network": self.network,
                 "versions": self.versions,
                 "last": self.last,
+                "requestsPerSec": self.rps,
+                "concurrency": self.concurrency,
             }
 
     def _pump(self, proc: subprocess.Popen) -> str:
@@ -293,7 +302,7 @@ def create_app(testing: bool = False) -> Flask:
     def index():
         token = secrets.token_urlsafe(32)
         session["csrf_token"] = token
-        return render_template("index.html", csrf_token=token)
+        return render_template("index.html", csrf_token=token, asset_version=APP_VERSION)
 
     @app.get("/health")
     def health():
@@ -368,6 +377,8 @@ def create_app(testing: bool = False) -> Flask:
             "has_api_key": bool(data.get("api_key", "")),
             "scan_network": data.get("scan_network", "mainnet"),
             "scan_max_checks": data.get("scan_max_checks", "0"),
+            "scan_rps": data.get("scan_rps", "0"),
+            "scan_concurrency": data.get("scan_concurrency", "0"),
             "wallet_versions": data.get("wallet_versions", DEFAULT_VERSIONS),
             "tg_send_seed": bool(data.get("tg_send_seed", False)),
             "tg_send_addresses": bool(data.get("tg_send_addresses", True)),
@@ -398,6 +409,8 @@ def create_app(testing: bool = False) -> Flask:
         api_key = payload.get("api_key", None)
         scan_network = payload.get("scan_network", None)
         scan_max_checks = payload.get("scan_max_checks", None)
+        scan_rps = payload.get("scan_rps", None)
+        scan_concurrency = payload.get("scan_concurrency", None)
         wallet_versions = payload.get("wallet_versions", None)
         tg_send_seed = payload.get("tg_send_seed", None)
         tg_send_addresses = payload.get("tg_send_addresses", None)
@@ -421,6 +434,22 @@ def create_app(testing: bool = False) -> Flask:
                 return _error("Неверный лимит проверок.", 400)
             if parsed_max < 0:
                 return _error("Лимит проверок не может быть отрицательным.", 400)
+
+        if scan_rps is not None:
+            try:
+                parsed_rps = float(str(scan_rps).strip() or "0")
+            except (TypeError, ValueError):
+                return _error("Неверный лимит запросов в секунду.", 400)
+            if parsed_rps < 0 or parsed_rps > 50:
+                return _error("Запросов в секунду: от 0 до 50.", 400)
+
+        if scan_concurrency is not None:
+            try:
+                parsed_conc = int(str(scan_concurrency).strip() or "0")
+            except (TypeError, ValueError):
+                return _error("Неверное число потоков.", 400)
+            if parsed_conc < 0 or parsed_conc > 64:
+                return _error("Потоков: от 0 до 64.", 400)
 
         normalized_versions: list[str] | None = None
         if wallet_versions is not None:
@@ -466,6 +495,10 @@ def create_app(testing: bool = False) -> Flask:
             current["scan_network"] = scan_network
         if scan_max_checks is not None:
             current["scan_max_checks"] = str(int(str(scan_max_checks).strip() or "0"))
+        if scan_rps is not None:
+            current["scan_rps"] = str(float(str(scan_rps).strip() or "0"))
+        if scan_concurrency is not None:
+            current["scan_concurrency"] = str(int(str(scan_concurrency).strip() or "0"))
         if normalized_versions is not None:
             current["wallet_versions"] = ",".join(normalized_versions)
         if tg_send_seed is not None:
@@ -488,6 +521,8 @@ def create_app(testing: bool = False) -> Flask:
             "has_api_key": bool(current.get("api_key", "")),
             "scan_network": current.get("scan_network", "mainnet"),
             "scan_max_checks": current.get("scan_max_checks", "0"),
+            "scan_rps": current.get("scan_rps", "0"),
+            "scan_concurrency": current.get("scan_concurrency", "0"),
             "wallet_versions": current.get("wallet_versions", DEFAULT_VERSIONS),
             "tg_send_seed": bool(current.get("tg_send_seed", False)),
             "tg_send_addresses": bool(current.get("tg_send_addresses", True)),
@@ -540,14 +575,28 @@ def create_app(testing: bool = False) -> Flask:
         return jsonify({"port": None, "free": False}), 404
 
     def _start_bridge_process(
-        network: str, api_key: str, max_checks: str, versions: str
+        network: str,
+        api_key: str,
+        max_checks: str,
+        versions: str,
+        rps: str = "0",
+        concurrency: str = "0",
     ) -> subprocess.Popen | None:
         node_bin = _find_node()
         if node_bin is None:
             return None
         try:
             return subprocess.Popen(
-                [node_bin, str(BRIDGE_AUTO_PATH), network, api_key, max_checks, versions],
+                [
+                    node_bin,
+                    str(BRIDGE_AUTO_PATH),
+                    network,
+                    api_key,
+                    max_checks,
+                    versions,
+                    rps,
+                    concurrency,
+                ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.PIPE,
@@ -570,9 +619,12 @@ def create_app(testing: bool = False) -> Flask:
     @app.get("/api/auto/start")
     def auto_start():
         global _auto_session
+        attach_only = request.args.get("attach") in {"1", "true", "yes"}
         with _auto_lock:
             session = _auto_session
             if session is None or session.finished:
+                if attach_only:
+                    return _fatal_stream("Сканер не запущен. Нажми «Начать».")
                 network = request.args.get("network", "mainnet")
                 if network not in {"mainnet", "testnet"}:
                     return _error("Неверная сеть.", 400)
@@ -601,13 +653,35 @@ def create_app(testing: bool = False) -> Flask:
                     return _error("Выберите хотя бы одну версию кошелька.", 400)
                 versions_arg = ",".join(versions)
 
+                try:
+                    rps_value = float(settings_data.get("scan_rps") or 0)
+                except (TypeError, ValueError):
+                    rps_value = 0.0
+                try:
+                    concurrency_value = int(settings_data.get("scan_concurrency") or 0)
+                except (TypeError, ValueError):
+                    concurrency_value = 0
+                rps_arg = str(rps_value) if rps_value > 0 else "0"
+                concurrency_arg = str(concurrency_value) if concurrency_value > 0 else "0"
+
                 def start_fn():
                     return _start_bridge_process(
-                        network, api_key_arg, str(max_checks_int), versions_arg
+                        network,
+                        api_key_arg,
+                        str(max_checks_int),
+                        versions_arg,
+                        rps_arg,
+                        concurrency_arg,
                     )
 
                 session = ScanSession(
-                    network, api_key_arg, max_checks_int, versions, start_fn
+                    network,
+                    api_key_arg,
+                    max_checks_int,
+                    versions,
+                    start_fn,
+                    rps_value,
+                    concurrency_value,
                 )
                 if not session.start():
                     node_bin = _find_node()
@@ -924,6 +998,8 @@ def _load_settings() -> dict[str, Any]:
         "server_port": "",
         "scan_network": "mainnet",
         "scan_max_checks": "0",
+        "scan_rps": "0",
+        "scan_concurrency": "0",
         "wallet_versions": DEFAULT_VERSIONS,
         "tg_send_seed": False,
         "tg_send_addresses": True,

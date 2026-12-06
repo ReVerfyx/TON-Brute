@@ -45,15 +45,6 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
-if [ ! -f "$REPO/dist/auto-bridge.js" ]; then
-  say "dist/auto-bridge.js отсутствует — собираю сканер..."
-  if command -v npm >/dev/null 2>&1; then
-    (npm install --silent && npm run build --silent) && say "Сборка готова." || say "Сборка не удалась, смотри вывод выше."
-  else
-    say "npm не найден. Нужен Node 22 + npm:  apt install -y nodejs npm"
-  fi
-fi
-
 NODE=""
 NODE_VER=""
 for c in "$HOME"/.nvm/versions/node/*/bin/node /root/.nvm/versions/node/*/bin/node \
@@ -71,12 +62,45 @@ for c in "$HOME"/.nvm/versions/node/*/bin/node /root/.nvm/versions/node/*/bin/no
 done
 if [ -n "$NODE" ]; then
   say "Node: $NODE ($NODE_VER)"
+  export PATH="$(dirname "$NODE"):$PATH"
   NODE_MAJOR="${NODE_VER#v}"; NODE_MAJOR="${NODE_MAJOR%%.*}"
   if [ "$NODE_MAJOR" -lt 22 ] 2>/dev/null; then
     say "Внимание: нужен Node 22+, а найден $NODE_VER. Обнови Node (nvm install 22)."
   fi
 else
   say "Рабочий Node не найден. Установи Node 22:  apt install -y nodejs npm  (или nvm install 22)"
+fi
+
+NEED_BUILD=0
+if [ ! -f "$REPO/dist/auto-bridge.js" ]; then
+  NEED_BUILD=1
+elif [ "$REPO/src/auto-bridge.ts" -nt "$REPO/dist/auto-bridge.js" ]; then
+  NEED_BUILD=1
+fi
+if [ "$NEED_BUILD" = "1" ]; then
+  say "Собираю сканер (dist/auto-bridge.js)..."
+  BUILD_BACKUP=""
+  if [ -d "$REPO/dist" ]; then
+    BUILD_BACKUP="$(mktemp -d)"
+    cp -a "$REPO/dist/." "$BUILD_BACKUP/" 2>/dev/null || true
+  fi
+  if command -v npm >/dev/null 2>&1; then
+    if [ -x "$REPO/node_modules/.bin/tsc" ]; then
+      npm run build --silent || true
+    else
+      (npm install --silent && npm run build --silent) || true
+    fi
+    if [ -f "$REPO/dist/auto-bridge.js" ]; then
+      say "Сборка готова."
+    else
+      say "Сборка не удалась — возвращаю предыдущую dist, смотри ошибки выше."
+      rm -rf "$REPO/dist"
+      if [ -n "$BUILD_BACKUP" ]; then cp -a "$BUILD_BACKUP/." "$REPO/dist/"; fi
+    fi
+  else
+    say "npm не найден. Нужен Node 22 + npm:  apt install -y nodejs npm"
+  fi
+  if [ -n "$BUILD_BACKUP" ]; then rm -rf "$BUILD_BACKUP"; fi
 fi
 
 if systemctl cat tonfinder.service >/dev/null 2>&1; then
