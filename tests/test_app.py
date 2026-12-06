@@ -314,3 +314,19 @@ def test_check_port_reports_active_port_as_self():
     body = response.get_json()
     assert body["free"] is True
     assert "note" in body
+
+
+def test_auto_start_reaps_dead_process_instead_of_409(monkeypatch, tmp_path):
+    import subprocess
+
+    import app as app_module
+
+    dead = subprocess.Popen(["/bin/true"])
+    dead.wait()
+    monkeypatch.setattr(app_module, "_auto_process", dead)
+    monkeypatch.setattr(app_module, "BRIDGE_AUTO_PATH", tmp_path / "missing.js")
+
+    client, _headers = csrf_client()
+    response = client.get("/api/auto/start")
+
+    assert response.status_code == 503

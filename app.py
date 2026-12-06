@@ -40,9 +40,10 @@ def _cleanup_process(p: subprocess.Popen | None) -> None:
     if p is None:
         return
     try:
-        p.stdin.write('{"command":"stop"}\n')
-        p.stdin.flush()
-    except OSError:
+        if p.stdin is not None:
+            p.stdin.write('{"command":"stop"}\n')
+            p.stdin.flush()
+    except (OSError, AttributeError, ValueError):
         pass
     try:
         p.kill()
@@ -384,7 +385,10 @@ def create_app(testing: bool = False) -> Flask:
         global _auto_process
         with _auto_lock:
             if _auto_process is not None:
-                return _error("Автоматический сканер уже работает.", 409)
+                if _auto_process.poll() is None:
+                    return _error("Автоматический сканер уже работает.", 409)
+                _cleanup_process(_auto_process)
+                _auto_process = None
 
             network = request.args.get("network", "mainnet")
             if network not in {"mainnet", "testnet"}:

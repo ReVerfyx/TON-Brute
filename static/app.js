@@ -68,6 +68,7 @@
     versions: ["V3R2", "V4R2", "V5R1"],
     es: null,
     reconnect: 0,
+    retryPending: false,
     lastChecked: 0,
     lastTs: 0,
     smoothed: 0,
@@ -428,18 +429,25 @@
   function onStreamError() {
     closeStream();
     if (!state.running) return;
-    if (state.reconnect < 5) {
-      state.reconnect += 1;
-      const backoff = Math.min(1000 * Math.pow(2, state.reconnect), 15000);
-      showStatus("Соединение потеряно. Переподключение (" + state.reconnect + "/5) через " + Math.round(backoff / 1000) + " с...");
-      setTimeout(() => {
-        if (state.running && !state.es) connect();
-      }, backoff);
-    } else {
+    if (state.retryPending) return;
+    if (state.reconnect >= 5) {
       state.running = false;
       setControls("error");
       showStatus("Не удалось переподключиться. Нажмите «Начать».");
+      return;
     }
+    state.reconnect += 1;
+    state.retryPending = true;
+    const backoff = Math.min(1000 * Math.pow(2, state.reconnect), 15000);
+    showStatus("Соединение потеряно. Переподключение (" + state.reconnect + "/5) через " + Math.round(backoff / 1000) + " с...");
+    fetch("/api/auto/stop", { method: "POST" })
+      .catch(() => {})
+      .finally(() => {
+        setTimeout(() => {
+          state.retryPending = false;
+          if (state.running && !state.es) connect();
+        }, backoff);
+      });
   }
 
   function startScan() {
@@ -452,6 +460,7 @@
     state.running = true;
     state.paused = false;
     state.reconnect = 0;
+    state.retryPending = false;
     state.lastChecked = 0;
     state.lastTs = 0;
     state.smoothed = 0;
