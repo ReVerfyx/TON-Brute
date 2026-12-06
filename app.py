@@ -198,7 +198,9 @@ class ScanSession:
                     payload = json.loads(line)
                 except (json.JSONDecodeError, TypeError):
                     continue
-                if payload.get("type") == "result" and payload.get("hasBalance"):
+                if payload.get("type") == "result" and (
+                    payload.get("hasBalance") or payload.get("hasAssets")
+                ):
                     status = _send_telegram_notification(
                         payload.get("wallets", []),
                         self.network,
@@ -1112,7 +1114,7 @@ def _format_telegram_message(
     send_addresses = bool(settings.get("tg_send_addresses", True))
     send_balance = bool(settings.get("tg_send_balance", True))
 
-    parts = ["<b>🔔 Найден кошелёк с балансом</b>\n"]
+    parts = ["<b>🔔 Найден кошелёк с активами</b>\n"]
     if send_seed and mnemonic:
         parts.append("<b>Seed-фраза:</b>")
         parts.append(f"<code>{html.escape(mnemonic)}</code>\n")
@@ -1121,6 +1123,22 @@ def _format_telegram_message(
         line = f"<b>💰 {w['version']}</b>"
         if send_balance:
             line += f" — {bal} TON"
+        assets = []
+        if w.get("hasHistory"):
+            assets.append("история: есть")
+        if w.get("nftCount"):
+            names = ", ".join(w.get("nftNames") or [])
+            assets.append(f"NFT: {w['nftCount']}" + (f" ({names})" if names else ""))
+        if w.get("jettonCount"):
+            symbols = ", ".join(w.get("jettonSymbols") or [])
+            assets.append(f"жетоны: {w['jettonCount']}" + (f" ({symbols})" if symbols else ""))
+        if w.get("extraCurrencies"):
+            assets.append("доп. валюты: " + str(len(w["extraCurrencies"])))
+        if w.get("lastActivity"):
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.gmtime(w["lastActivity"]))
+            assets.append(f"активность: {stamp} UTC")
+        if assets:
+            line += "\n  " + " · ".join(assets)
         parts.append(line)
         if send_addresses:
             parts.append(f"<code>{w['nonBounceable']}</code>")

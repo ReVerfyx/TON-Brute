@@ -277,6 +277,30 @@
     card.append(balance);
     card.append(addressLine("Non-bounceable · UQ", wallet.nonBounceable));
     card.append(addressLine("Bounceable · EQ", wallet.bounceable));
+
+    const extras = [];
+    if (wallet.hasHistory) extras.push("история есть");
+    if (wallet.eventCount) extras.push("событий: " + fmt(wallet.eventCount));
+    if (wallet.nftCount) {
+      const names = (wallet.nftNames || []).join(", ");
+      extras.push("NFT: " + fmt(wallet.nftCount) + (names ? " (" + names + ")" : ""));
+    }
+    if (wallet.jettonCount) {
+      const symbols = (wallet.jettonSymbols || []).join(", ");
+      extras.push("жетоны: " + fmt(wallet.jettonCount) + (symbols ? " (" + symbols + ")" : ""));
+    }
+    if (wallet.extraCurrencies && wallet.extraCurrencies.length) {
+      extras.push("доп. валюты: " + wallet.extraCurrencies.length);
+    }
+    if (wallet.lastActivity) {
+      extras.push("активность: " + new Date(wallet.lastActivity * 1000).toLocaleString("ru-RU"));
+    }
+    if (extras.length) {
+      const assets = document.createElement("div");
+      assets.className = "wallet-assets";
+      assets.textContent = extras.join(" · ");
+      card.append(assets);
+    }
     return card;
   }
 
@@ -380,7 +404,7 @@
       case "result":
         state.seed = data.mnemonic || "";
         el.autoCurrentSeedText.textContent = state.seed || "—";
-        if (data.hasBalance) addFound(data);
+        if (data.hasBalance || data.hasAssets) addFound(data);
         break;
       case "progress":
         onProgress(data);

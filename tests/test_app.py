@@ -402,3 +402,29 @@ def test_auto_start_returns_fatal_event_when_node_missing(monkeypatch, tmp_path)
     assert response.status_code == 200
     assert response.content_type.startswith("text/event-stream")
     assert "Node.js".encode() in response.data
+
+
+def test_telegram_message_includes_assets():
+    from app import _format_telegram_message
+
+    wallets = [{
+        "version": "V5R1",
+        "balanceTon": "0",
+        "nonBounceable": "UQa",
+        "bounceable": "EQa",
+        "hasHistory": True,
+        "nftCount": 2,
+        "nftNames": ["Box"],
+        "jettonCount": 1,
+        "jettonSymbols": ["USDT"],
+        "lastActivity": 1700000000,
+    }]
+    text = _format_telegram_message(
+        wallets,
+        "mainnet",
+        {"tg_send_seed": False, "tg_send_addresses": False, "tg_send_balance": True},
+    )
+
+    assert "история: есть" in text
+    assert "NFT: 2" in text and "Box" in text
+    assert "жетоны: 1" in text and "USDT" in text

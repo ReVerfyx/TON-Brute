@@ -200,6 +200,7 @@ async function main(): Promise<void> {
       pending++;
       let phrase = "";
       let hasBalance = false;
+      let hasAssets = false;
       let mapped: Array<{
         version: string;
         nonBounceable: string;
@@ -207,6 +208,14 @@ async function main(): Promise<void> {
         balanceTon: string;
         state?: string;
         error?: string;
+        hasHistory?: boolean;
+        extraCurrencies?: string[];
+        nftCount?: number;
+        nftNames?: string[];
+        jettonCount?: number;
+        jettonSymbols?: string[];
+        eventCount?: number;
+        lastActivity?: number;
       }> = [];
 
       try {
@@ -241,6 +250,14 @@ async function main(): Promise<void> {
           } catch {
             /* ignore */
           }
+          if (
+            result.hasHistory ||
+            (result.nftCount ?? 0) > 0 ||
+            (result.jettonCount ?? 0) > 0 ||
+            (result.extraCurrencies?.length ?? 0) > 0
+          ) {
+            hasAssets = true;
+          }
           return {
             version: result.version,
             nonBounceable: result.nonBounceable,
@@ -248,6 +265,14 @@ async function main(): Promise<void> {
             balanceTon: result.balanceTon || "0",
             state: result.state,
             error: result.error,
+            hasHistory: result.hasHistory,
+            extraCurrencies: result.extraCurrencies,
+            nftCount: result.nftCount,
+            nftNames: result.nftNames,
+            jettonCount: result.jettonCount,
+            jettonSymbols: result.jettonSymbols,
+            eventCount: result.eventCount,
+            lastActivity: result.lastActivity,
           };
         });
         if (sawRateLimit) noteRateLimit();
@@ -264,7 +289,7 @@ async function main(): Promise<void> {
       if (state.nonce % 20 === 0) saveState(state);
 
       if (phrase) {
-        if (hasBalance) {
+        if (hasBalance || hasAssets) {
           found++;
           appendFound(
             `${new Date().toISOString()}|${phrase}|${JSON.stringify(mapped)}`,
@@ -275,6 +300,7 @@ async function main(): Promise<void> {
           mnemonic: phrase,
           wallets: mapped,
           hasBalance,
+          hasAssets,
         });
       }
     }

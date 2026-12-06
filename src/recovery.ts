@@ -21,6 +21,14 @@ export interface WalletCheck extends DerivedWallet {
   balanceTon?: string;
   state?: "active" | "uninitialized" | "frozen";
   error?: string;
+  hasHistory?: boolean;
+  extraCurrencies?: string[];
+  nftCount?: number;
+  nftNames?: string[];
+  jettonCount?: number;
+  jettonSymbols?: string[];
+  eventCount?: number;
+  lastActivity?: number;
 }
 
 const clientCache = new Map<string, TonClient>();
@@ -102,6 +110,66 @@ export async function generateMnemonic(): Promise<string[]> {
   return mnemonicNew(24);
 }
 
+interface AssetInfo {
+  nftCount?: number;
+  nftNames?: string[];
+  jettonCount?: number;
+  jettonSymbols?: string[];
+  eventCount?: number;
+  lastActivity?: number;
+}
+
+async function fetchJson(url: string): Promise<any | null> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    clearTimeout(timer);
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function checkAssets(
+  wallet: DerivedWallet,
+  network: Network,
+): Promise<AssetInfo> {
+  const base = network === "testnet"
+    ? "https://testnet.tonapi.io"
+    : "https://tonapi.io";
+  const address = encodeURIComponent(wallet.nonBounceable);
+  const [nfts, jettons, events] = await Promise.all([
+    fetchJson(`${base}/v2/accounts/${address}/nfts?limit=8`),
+    fetchJson(`${base}/v2/accounts/${address}/jettons?currencies=ton`),
+    fetchJson(`${base}/v2/accounts/${address}/events?limit=5`),
+  ]);
+
+  const info: AssetInfo = {};
+  if (nfts && Array.isArray(nfts.nft_items) && nfts.nft_items.length > 0) {
+    info.nftCount = nfts.nft_items.length;
+    info.nftNames = nfts.nft_items.slice(0, 3).map((item: any) =>
+      item.metadata?.name || item.collection?.name || "NFT",
+    );
+  }
+  if (jettons && Array.isArray(jettons.balances) && jettons.balances.length > 0) {
+    info.jettonCount = jettons.balances.length;
+    info.jettonSymbols = jettons.balances.slice(0, 3).map((entry: any) =>
+      entry.jetton?.symbol || entry.jetton?.name || "жетон",
+    );
+  }
+  if (events && Array.isArray(events.events) && events.events.length > 0) {
+    info.eventCount = events.events.length;
+    const timestamp = events.events[0]?.timestamp;
+    if (typeof timestamp === "number") info.lastActivity = timestamp;
+  }
+  return info;
+}
+
 export async function checkWallet(
   wallet: DerivedWallet,
   network: Network,
@@ -110,11 +178,22 @@ export async function checkWallet(
   const client = getClient(network, apiKey);
   try {
     const state = await client.getContractState(wallet.address);
-    return {
+    const extraCurrencies = (state.extra_currencies || []).map(
+      (entry) => `#${entry.id}: ${entry.amount}`,
+    );
+    const base: WalletCheck = {
       ...wallet,
       balanceTon: fromNano(state.balance),
       state: state.state,
+      hasHistory: state.lastTransaction !== null,
+      extraCurrencies,
     };
+    const worthDeepCheck =
+      state.lastTransaction !== null ||
+      state.balance > 0n ||
+      extraCurrencies.length > 0;
+    if (!worthDeepCheck) return base;
+    return { ...base, ...(await checkAssets(wallet, network)) };
   } catch (error) {
     return {
       ...wallet,
