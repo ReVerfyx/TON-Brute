@@ -29,7 +29,7 @@ git clone https://github.com/ReVerfyx/TON-Brute.git
 cd TON-Brute
 
 # 4. Установка
-chmod +x setup.sh start.sh doctor.sh
+chmod +x setup.sh start.sh start-bg.sh stop.sh doctor.sh
 ./setup.sh
 
 # 5. Запуск (IP и порт берутся из настроек, по умолчанию 0.0.0.0:23045)
@@ -56,6 +56,18 @@ sudo ufw allow 23045/tcp
 ```bash
 ./doctor.sh
 ```
+
+### Фоновый запуск (переживает закрытие SSH)
+
+`./start.sh` работает в переднем плане: закроешь SSH — процесс умрёт. Для постоянной работы:
+
+```bash
+./start-bg.sh          # запуск в фоне, лог в logs/
+tail -f logs/tonfinder-*.log
+./stop.sh              # остановить все процессы TONfinder
+```
+
+Или через systemd (ниже). `./stop.sh` также убивает осиротевшие `node`-сканеры, которые остаются после аварийного завершения.
 
 ## Что умеет
 
