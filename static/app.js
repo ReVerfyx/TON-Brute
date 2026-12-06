@@ -728,7 +728,9 @@
       const resp = await fetch("/health");
       if (resp.ok) {
         const data = await resp.json();
-        if (!data.auto_bridge) {
+        if (data.node_ok === false) {
+          showStatus("Node.js не найден на сервере — сканер не запустится. Установи Node 22+ или задай TONFINDER_NODE.");
+        } else if (!data.auto_bridge) {
           showStatus("Модуль сканера не собран (dist/auto-bridge.js). Выполните npm run build.");
         }
       }

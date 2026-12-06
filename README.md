@@ -177,3 +177,19 @@ sudo systemctl restart tonfinder
 ```
 
 `Restart=always` поднимает сервис после падения, `enable` — после перезагрузки VPS. Порт и IP берутся из `settings.json` (по умолчанию `0.0.0.0:23045`); при смене порта в интерфейсе перезапусти сервис: `sudo systemctl restart tonfinder`.
+
+Если под systemd сканер не стартует («Node.js не найден»), укажи полный путь (часто Node стоит через nvm):
+
+```bash
+which node        # например /root/.nvm/versions/node/v22.11.0/bin/node
+sudo systemctl edit tonfinder
+```
+
+В открывшемся файле:
+
+```ini
+[Service]
+Environment=TONFINDER_NODE=/root/.nvm/versions/node/v22.11.0/bin/node
+```
+
+Затем `sudo systemctl restart tonfinder`. Проверить окружение: `./doctor.sh` (секция `[0/6]`).

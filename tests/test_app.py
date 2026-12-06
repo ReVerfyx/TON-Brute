@@ -329,4 +329,32 @@ def test_auto_start_reaps_dead_process_instead_of_409(monkeypatch, tmp_path):
     client, _headers = csrf_client()
     response = client.get("/api/auto/start")
 
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.content_type.startswith("text/event-stream")
+    assert "не собран".encode() in response.data
+
+
+def test_health_reports_missing_node(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "_find_node", lambda: None)
+    client, _headers = csrf_client()
+    body = client.get("/health").get_json()
+    assert body["node_ok"] is False
+    assert body["node"] is None
+
+
+def test_auto_start_returns_fatal_event_when_node_missing(monkeypatch, tmp_path):
+    import app as app_module
+
+    bridge = tmp_path / "auto-bridge.js"
+    bridge.write_text("// test", encoding="utf-8")
+    monkeypatch.setattr(app_module, "_find_node", lambda: None)
+    monkeypatch.setattr(app_module, "BRIDGE_AUTO_PATH", bridge)
+
+    client, _headers = csrf_client()
+    response = client.get("/api/auto/start")
+
+    assert response.status_code == 200
+    assert response.content_type.startswith("text/event-stream")
+    assert "Node.js".encode() in response.data

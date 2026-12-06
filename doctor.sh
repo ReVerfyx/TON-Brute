@@ -18,6 +18,20 @@ say "TONfinder doctor"
 say "Порт: $PORT    Bind: $HOST"
 hr
 
+say "[0/6] Node.js и сборка сканера"
+if command -v node >/dev/null 2>&1; then
+  say "  node: $(command -v node) ($(node -v 2>/dev/null))"
+else
+  say "  node НЕ найден в PATH."
+  say "  Для systemd задай в юните: Environment=TONFINDER_NODE=/полный/путь/к/node"
+fi
+if [ -f dist/auto-bridge.js ]; then
+  say "  dist/auto-bridge.js: есть"
+else
+  say "  dist/auto-bridge.js: НЕТ — выполни ./setup.sh"
+fi
+
+say ""
 say "[1/6] Внешний IP сервера"
 PUBLIC_IP="$(curl -4 -s --max-time 4 https://api.ipify.org || true)"
 if [ -n "$PUBLIC_IP" ]; then

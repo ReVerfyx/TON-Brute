@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -98,7 +99,6 @@ def create_app(testing: bool = False) -> Flask:
         if response.content_type and "text/event-stream" in response.content_type:
             response.headers["Cache-Control"] = "no-cache"
             response.headers["X-Accel-Buffering"] = "no"
-            response.headers["Connection"] = "keep-alive"
         else:
             response.headers["Cache-Control"] = "no-store, max-age=0"
             response.headers["Pragma"] = "no-cache"
@@ -124,10 +124,13 @@ def create_app(testing: bool = False) -> Flask:
 
     @app.get("/health")
     def health():
+        node_bin = _find_node()
         return jsonify({
-            "ok": BRIDGE_PATH.exists() and BRIDGE_AUTO_PATH.exists(),
+            "ok": BRIDGE_PATH.exists() and BRIDGE_AUTO_PATH.exists() and node_bin is not None,
             "bridge": BRIDGE_PATH.exists(),
             "auto_bridge": BRIDGE_AUTO_PATH.exists(),
+            "node": node_bin,
+            "node_ok": node_bin is not None,
         })
 
     @app.post("/api/recover")
@@ -366,9 +369,12 @@ def create_app(testing: bool = False) -> Flask:
     def _start_bridge_process(
         network: str, api_key: str, max_checks: str, versions: str
     ) -> subprocess.Popen | None:
+        node_bin = _find_node()
+        if node_bin is None:
+            return None
         try:
             return subprocess.Popen(
-                ["node", str(BRIDGE_AUTO_PATH), network, api_key, max_checks, versions],
+                [node_bin, str(BRIDGE_AUTO_PATH), network, api_key, max_checks, versions],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.PIPE,
@@ -403,7 +409,10 @@ def create_app(testing: bool = False) -> Flask:
                 return _error("Неверный max_checks.", 400)
 
             if not BRIDGE_AUTO_PATH.exists():
-                return _error("auto-bridge не собран. Выполните npm run build.", 503)
+                return _fatal_stream(
+                    "Модуль сканера не собран (dist/auto-bridge.js). "
+                    "На сервере выполни ./setup.sh или npm run build."
+                )
 
             settings_data = _load_settings()
             api_key_arg = settings_data.get("api_key", "")
@@ -419,7 +428,16 @@ def create_app(testing: bool = False) -> Flask:
                 network, api_key_arg, str(max_checks_int), versions_arg
             )
             if proc is None:
-                return _error("Не удалось запустить.", 500)
+                node_bin = _find_node()
+                if node_bin is None:
+                    return _fatal_stream(
+                        "Node.js не найден на сервере. Установи Node 22+ или задай "
+                        "TONFINDER_NODE=/полный/путь/к/node и перезапусти сервис."
+                    )
+                return _fatal_stream(
+                    "Не удалось запустить node-сканер. Проверь права на dist/auto-bridge.js "
+                    "и запусти ./setup.sh."
+                )
             _auto_process = proc
             threading.Thread(target=_drain_stderr, args=(proc,), daemon=True).start()
 
@@ -575,6 +593,66 @@ def _within_rate_limit(
         return True
 
 
+def _node_works(path: str) -> bool:
+    try:
+        result = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip().startswith("v")
+
+
+_node_cache: str | None = None
+_node_resolved = False
+
+
+def _find_node() -> str | None:
+    global _node_cache, _node_resolved
+    if _node_resolved:
+        return _node_cache
+
+    candidates: list[str] = []
+    override = os.environ.get("TONFINDER_NODE", "").strip()
+    if override:
+        candidates.append(override)
+    which = shutil.which("node")
+    if which:
+        candidates.append(which)
+    candidates.extend([
+        "/usr/bin/node",
+        "/usr/local/bin/node",
+        "/opt/node/bin/node",
+        "/usr/local/node/bin/node",
+    ])
+    home = Path.home()
+    for pattern in (
+        ".nvm/versions/node/*/bin/node",
+        ".local/share/nvm/versions/node/*/bin/node",
+        "node/bin/node",
+    ):
+        matches = sorted(home.glob(pattern), reverse=True)
+        candidates.extend(str(match) for match in matches)
+
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if Path(candidate).is_file() and os.access(candidate, os.X_OK) and _node_works(candidate):
+            _node_cache = candidate
+            _node_resolved = True
+            return candidate
+
+    _node_cache = None
+    _node_resolved = True
+    return None
+
+
 def _server_config(data: dict[str, Any] | None = None) -> tuple[str, int]:
     if data is None:
         data = _load_settings()
@@ -692,6 +770,14 @@ def _run_bridge(mnemonic: str, network: str, offline: bool) -> dict[str, Any]:
 
 def _error(message: str, status: int):
     return jsonify({"error": message}), status
+
+
+def _fatal_stream(message: str):
+    def generate_fatal():
+        payload = json.dumps({"type": "fatal", "error": message}, ensure_ascii=False)
+        yield f"data: {payload}\n\n"
+
+    return Response(generate_fatal(), content_type="text/event-stream")
 
 
 def _load_settings() -> dict[str, Any]:
