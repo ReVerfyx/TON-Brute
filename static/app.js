@@ -354,6 +354,21 @@
     state.reconnect = 0;
 
     switch (data.type) {
+      case "attached":
+        state.running = true;
+        if (data.network === "mainnet" || data.network === "testnet") {
+          state.network = data.network;
+          el.runNetwork.textContent = data.network;
+        }
+        if (Array.isArray(data.versions) && data.versions.length) {
+          state.versions = data.versions.slice();
+          el.runVersions.textContent = data.versions.join(" · ");
+        }
+        if (typeof data.paused === "boolean") {
+          state.paused = data.paused;
+          setControls(data.paused ? "paused" : "running");
+        }
+        break;
       case "started":
         el.autoCurrentSeedText.textContent = "Готов...";
         if (data.intervalMs) el.autoInterval.textContent = data.intervalMs;
@@ -430,24 +445,14 @@
     closeStream();
     if (!state.running) return;
     if (state.retryPending) return;
-    if (state.reconnect >= 5) {
-      state.running = false;
-      setControls("error");
-      showStatus("Не удалось переподключиться. Нажмите «Начать».");
-      return;
-    }
     state.reconnect += 1;
     state.retryPending = true;
-    const backoff = Math.min(1000 * Math.pow(2, state.reconnect), 15000);
-    showStatus("Соединение потеряно. Переподключение (" + state.reconnect + "/5) через " + Math.round(backoff / 1000) + " с...");
-    fetch("/api/auto/stop", { method: "POST" })
-      .catch(() => {})
-      .finally(() => {
-        setTimeout(() => {
-          state.retryPending = false;
-          if (state.running && !state.es) connect();
-        }, backoff);
-      });
+    const backoff = Math.min(1000 * Math.pow(2, Math.min(state.reconnect, 4)), 15000);
+    showStatus("Связь с сервером потеряна. Сканер продолжает работать, переподключение (" + state.reconnect + ")...");
+    setTimeout(() => {
+      state.retryPending = false;
+      if (state.running && !state.es) connect();
+    }, backoff);
   }
 
   function startScan() {
@@ -725,13 +730,28 @@
     drawChart();
     await loadSettings();
     try {
-      const resp = await fetch("/health");
-      if (resp.ok) {
-        const data = await resp.json();
+      const [healthResp, statusResp] = await Promise.all([
+        fetch("/health"),
+        fetch("/api/auto/status"),
+      ]);
+      if (healthResp.ok) {
+        const data = await healthResp.json();
         if (data.node_ok === false) {
           showStatus("Node.js не найден на сервере — сканер не запустится. Установи Node 22+ или задай TONFINDER_NODE.");
         } else if (!data.auto_bridge) {
           showStatus("Модуль сканера не собран (dist/auto-bridge.js). Выполните npm run build.");
+        }
+      }
+      if (statusResp.ok) {
+        const status = await statusResp.json();
+        if (status.running) {
+          state.running = true;
+          state.paused = !!status.paused;
+          state.reconnect = 0;
+          state.retryPending = false;
+          setControls(status.paused ? "paused" : "running");
+          hideStatus();
+          connect();
         }
       }
     } catch {

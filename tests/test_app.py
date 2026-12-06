@@ -316,14 +316,10 @@ def test_check_port_reports_active_port_as_self():
     assert "note" in body
 
 
-def test_auto_start_reaps_dead_process_instead_of_409(monkeypatch, tmp_path):
-    import subprocess
-
+def test_auto_start_returns_fatal_when_bridge_missing(monkeypatch, tmp_path):
     import app as app_module
 
-    dead = subprocess.Popen(["/bin/true"])
-    dead.wait()
-    monkeypatch.setattr(app_module, "_auto_process", dead)
+    monkeypatch.setattr(app_module, "_auto_session", None)
     monkeypatch.setattr(app_module, "BRIDGE_AUTO_PATH", tmp_path / "missing.js")
 
     client, _headers = csrf_client()
@@ -332,6 +328,54 @@ def test_auto_start_reaps_dead_process_instead_of_409(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.content_type.startswith("text/event-stream")
     assert "не собран".encode() in response.data
+
+
+def test_auto_status_reports_idle(monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "_auto_session", None)
+    client, _headers = csrf_client()
+    body = client.get("/api/auto/status").get_json()
+
+    assert body == {"running": False, "paused": False}
+
+
+def test_scan_session_fans_out_to_all_clients():
+    import json
+
+    import app as app_module
+
+    session = app_module.ScanSession("mainnet", "", 0, ["V3R2"], lambda: None)
+    first = session.subscribe()
+    second = session.subscribe()
+
+    for item in (first, second):
+        assert json.loads(item.get(timeout=1))["type"] == "attached"
+
+    session.broadcast({"type": "progress", "checked": 3, "found": 0})
+    for item in (first, second):
+        assert json.loads(item.get(timeout=1))["checked"] == 3
+
+    session.unsubscribe(first)
+    session.broadcast({"type": "progress", "checked": 4, "found": 0})
+    assert json.loads(second.get(timeout=1))["checked"] == 4
+    assert first.empty()
+
+
+def test_scan_session_replays_last_state_to_new_client():
+    import json
+
+    import app as app_module
+
+    session = app_module.ScanSession("testnet", "", 0, ["V5R1"], lambda: None)
+    session.broadcast({"type": "started", "intervalMs": 1200})
+    client = session.subscribe()
+
+    attached = json.loads(client.get(timeout=1))
+    assert attached["network"] == "testnet"
+    assert attached["versions"] == ["V5R1"]
+    assert json.loads(client.get(timeout=1))["type"] == "started"
+    assert session.status()["running"] is True
 
 
 def test_health_reports_missing_node(monkeypatch):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -25,7 +26,7 @@ BRIDGE_PATH = BASE_DIR / "dist" / "bridge.js"
 BRIDGE_AUTO_PATH = BASE_DIR / "dist" / "auto-bridge.js"
 SETTINGS_PATH = BASE_DIR / "settings.json"
 
-_auto_process: subprocess.Popen | None = None
+_auto_session: "ScanSession | None" = None
 _auto_lock = threading.Lock()
 
 _last_attempt_cleanup = time.monotonic()
@@ -67,6 +68,178 @@ def _drain_stderr(p: subprocess.Popen) -> None:
                 print(f"[bridge] {line.strip()}", file=sys.stderr)
     except Exception:
         pass
+
+
+class ScanSession:
+    """Один сканер на сервер: читает bridge и раздаёт события всем SSE-клиентам."""
+
+    def __init__(
+        self,
+        network: str,
+        api_key: str,
+        max_checks: int,
+        versions: list[str],
+        start_fn,
+    ) -> None:
+        self.network = network
+        self.api_key = api_key
+        self.max_checks = max_checks
+        self.versions = versions
+        self.start_fn = start_fn
+        self.proc: subprocess.Popen | None = None
+        self.lock = threading.Lock()
+        self.clients: set[queue.Queue] = set()
+        self.last: dict[str, Any] | None = None
+        self.finished = False
+        self.stopping = False
+        self.paused = False
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> bool:
+        proc = self.start_fn()
+        if proc is None:
+            return False
+        self.proc = proc
+        threading.Thread(target=_drain_stderr, args=(proc,), daemon=True).start()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        return True
+
+    def subscribe(self) -> queue.Queue:
+        item: queue.Queue = queue.Queue()
+        with self.lock:
+            self.clients.add(item)
+            item.put(json.dumps({
+                "type": "attached",
+                "network": self.network,
+                "versions": self.versions,
+                "paused": self.paused,
+            }, ensure_ascii=False))
+            if self.last is not None:
+                item.put(json.dumps(self.last, ensure_ascii=False))
+            if self.finished:
+                item.put(None)
+        return item
+
+    def unsubscribe(self, item: queue.Queue) -> None:
+        with self.lock:
+            self.clients.discard(item)
+
+    def broadcast(self, payload: dict[str, Any]) -> None:
+        with self.lock:
+            if payload.get("type") in {"started", "progress"}:
+                self.last = payload
+            line = json.dumps(payload, ensure_ascii=False)
+            for item in list(self.clients):
+                item.put(line)
+
+    def _close_clients(self) -> None:
+        with self.lock:
+            for item in list(self.clients):
+                item.put(None)
+            self.clients.clear()
+
+    def send_command(self, command: str) -> bool:
+        with self.lock:
+            proc = self.proc
+            if proc is None or proc.stdin is None:
+                return False
+            try:
+                proc.stdin.write(json.dumps({"command": command}) + "\n")
+                proc.stdin.flush()
+            except (OSError, ValueError):
+                return False
+        if command == "pause":
+            self.paused = True
+        elif command == "resume":
+            self.paused = False
+        return True
+
+    def stop(self) -> None:
+        self.stopping = True
+        self.paused = False
+        last = self.last or {}
+        self.broadcast({
+            "type": "stopped",
+            "reason": "user",
+            "checked": last.get("checked", 0),
+            "found": last.get("found", 0),
+        })
+        self._close_clients()
+        _cleanup_process(self.proc)
+
+    def status(self) -> dict[str, Any]:
+        with self.lock:
+            return {
+                "running": not self.finished,
+                "paused": self.paused,
+                "network": self.network,
+                "versions": self.versions,
+                "last": self.last,
+            }
+
+    def _pump(self, proc: subprocess.Popen) -> str:
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                if self.stopping:
+                    return "stopped"
+                if not line.strip():
+                    continue
+                try:
+                    payload = json.loads(line)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                if payload.get("type") == "result" and payload.get("hasBalance"):
+                    status = _send_telegram_notification(
+                        payload.get("wallets", []),
+                        self.network,
+                        payload.get("mnemonic", ""),
+                    )
+                    if status:
+                        payload["telegram"] = status
+                self.broadcast(payload)
+                if payload.get("type") in {"stopped", "fatal"}:
+                    return payload["type"]
+        except (OSError, ValueError):
+            pass
+        return "eof"
+
+    def _run(self) -> None:
+        global _auto_session
+        proc = self.proc
+        retry = 0
+        max_retries = 5
+        try:
+            while True:
+                result = self._pump(proc)
+                if self.stopping:
+                    break
+                if result in {"stopped", "fatal"}:
+                    break
+                if retry >= max_retries:
+                    self.broadcast({
+                        "type": "fatal",
+                        "error": f"Bridge не заработал после {max_retries} переподключений.",
+                    })
+                    break
+                retry += 1
+                newp = self.start_fn()
+                if newp is None:
+                    self.broadcast({"type": "fatal", "error": "Не удалось перезапустить bridge."})
+                    break
+                with self.lock:
+                    self.proc = newp
+                proc = newp
+                threading.Thread(target=_drain_stderr, args=(newp,), daemon=True).start()
+                self.broadcast({"type": "reconnecting", "attempt": retry, "max": max_retries})
+        finally:
+            with self.lock:
+                self.finished = True
+            with _auto_lock:
+                if _auto_session is self:
+                    _auto_session = None
+            self._close_clients()
+            _cleanup_process(proc)
 
 
 def create_app(testing: bool = False) -> Flask:
@@ -386,156 +559,117 @@ def create_app(testing: bool = False) -> Flask:
         except OSError:
             return None
 
+    @app.get("/api/auto/status")
+    def auto_status():
+        with _auto_lock:
+            session = _auto_session
+        if session is None:
+            return jsonify({"running": False, "paused": False})
+        return jsonify(session.status())
+
     @app.get("/api/auto/start")
     def auto_start():
-        global _auto_process
+        global _auto_session
         with _auto_lock:
-            if _auto_process is not None:
-                if _auto_process.poll() is None:
-                    return _error("Автоматический сканер уже работает.", 409)
-                _cleanup_process(_auto_process)
-                _auto_process = None
+            session = _auto_session
+            if session is None or session.finished:
+                network = request.args.get("network", "mainnet")
+                if network not in {"mainnet", "testnet"}:
+                    return _error("Неверная сеть.", 400)
 
-            network = request.args.get("network", "mainnet")
-            if network not in {"mainnet", "testnet"}:
-                return _error("Неверная сеть.", 400)
+                max_checks = request.args.get("max_checks", "0")
+                try:
+                    max_checks_int = int(max_checks)
+                    if max_checks_int < 0:
+                        raise ValueError
+                except ValueError:
+                    return _error("Неверный max_checks.", 400)
 
-            max_checks = request.args.get("max_checks", "0")
-            try:
-                max_checks_int = int(max_checks)
-                if max_checks_int < 0:
-                    raise ValueError
-            except ValueError:
-                return _error("Неверный max_checks.", 400)
-
-            if not BRIDGE_AUTO_PATH.exists():
-                return _fatal_stream(
-                    "Модуль сканера не собран (dist/auto-bridge.js). "
-                    "На сервере выполни ./setup.sh или npm run build."
-                )
-
-            settings_data = _load_settings()
-            api_key_arg = settings_data.get("api_key", "")
-
-            versions = _normalize_versions(
-                request.args.get("versions") or str(settings_data.get("wallet_versions", ""))
-            )
-            if not versions:
-                return _error("Выберите хотя бы одну версию кошелька.", 400)
-            versions_arg = ",".join(versions)
-
-            proc = _start_bridge_process(
-                network, api_key_arg, str(max_checks_int), versions_arg
-            )
-            if proc is None:
-                node_bin = _find_node()
-                if node_bin is None:
+                if not BRIDGE_AUTO_PATH.exists():
                     return _fatal_stream(
-                        "Node.js не найден на сервере. Установи Node 22+ или задай "
-                        "TONFINDER_NODE=/полный/путь/к/node и перезапусти сервис."
+                        "Модуль сканера не собран (dist/auto-bridge.js). "
+                        "На сервере выполни ./setup.sh или npm run build."
                     )
-                return _fatal_stream(
-                    "Не удалось запустить node-сканер. Проверь права на dist/auto-bridge.js "
-                    "и запусти ./setup.sh."
+
+                settings_data = _load_settings()
+                api_key_arg = settings_data.get("api_key", "")
+
+                versions = _normalize_versions(
+                    request.args.get("versions") or str(settings_data.get("wallet_versions", ""))
                 )
-            _auto_process = proc
-            threading.Thread(target=_drain_stderr, args=(proc,), daemon=True).start()
+                if not versions:
+                    return _error("Выберите хотя бы одну версию кошелька.", 400)
+                versions_arg = ",".join(versions)
+
+                def start_fn():
+                    return _start_bridge_process(
+                        network, api_key_arg, str(max_checks_int), versions_arg
+                    )
+
+                session = ScanSession(
+                    network, api_key_arg, max_checks_int, versions, start_fn
+                )
+                if not session.start():
+                    node_bin = _find_node()
+                    if node_bin is None:
+                        return _fatal_stream(
+                            "Node.js не найден на сервере. Установи Node 22+ или задай "
+                            "TONFINDER_NODE=/полный/путь/к/node и перезапусти сервис."
+                        )
+                    return _fatal_stream(
+                        "Не удалось запустить node-сканер. Проверь права на dist/auto-bridge.js "
+                        "и запусти ./setup.sh."
+                    )
+                _auto_session = session
 
         def generate():
-            global _auto_process
-            max_retries = 5
-            retry = 0
-            got_stopped = False
-            current = proc
-
+            item = session.subscribe()
             try:
-                while retry <= max_retries:
-                    if retry > 0:
-                        newp = _start_bridge_process(
-                            network, api_key_arg, str(max_checks_int), versions_arg
-                        )
-                        if newp is None:
-                            yield f"data: {json.dumps({'type':'fatal','error':'Не удалось перезапустить'})}\n\n"
-                            break
-                        with _auto_lock:
-                            _auto_process = newp
-                        current = newp
-                        threading.Thread(target=_drain_stderr, args=(newp,), daemon=True).start()
-                        yield f"data: {json.dumps({'type':'reconnecting','attempt':retry,'max':max_retries})}\n\n"
-
-                    for line in iter(current.stdout.readline, ""):
-                        if not line.strip():
-                            continue
-                        try:
-                            payload = json.loads(line)
-                            if payload.get("type") == "result" and payload.get("hasBalance"):
-                                tg_status = _send_telegram_notification(
-                                    payload.get("wallets", []),
-                                    network,
-                                    payload.get("mnemonic", ""),
-                                )
-                                if tg_status:
-                                    payload["telegram"] = tg_status
-                                    line = json.dumps(payload, ensure_ascii=False)
-                            elif payload.get("type") == "stopped":
-                                got_stopped = True
-                            elif payload.get("type") == "fatal":
-                                got_stopped = True
-                        except (json.JSONDecodeError, TypeError):
-                            pass
-                        yield f"data: {line.strip()}\n\n"
-
-                    if got_stopped:
+                while True:
+                    try:
+                        message = item.get(timeout=15)
+                    except queue.Empty:
+                        yield ": ping\n\n"
+                        continue
+                    if message is None:
                         break
-                    if retry < max_retries:
-                        retry += 1
-                    else:
-                        yield f"data: {json.dumps({'type':'fatal','error':f'Bridge не заработал после {max_retries} переподключений.'})}\n\n"
-                        break
-
+                    yield f"data: {message}\n\n"
             except GeneratorExit:
                 pass
             finally:
-                with _auto_lock:
-                    cur = _auto_process
-                    _auto_process = None
-                _cleanup_process(cur)
+                session.unsubscribe(item)
 
         return Response(generate(), content_type="text/event-stream")
 
     @app.post("/api/auto/stop")
     def auto_stop():
-        global _auto_process
+        global _auto_session
         with _auto_lock:
-            if _auto_process is None:
-                return jsonify({"status": "not_running"})
-            proc = _auto_process
-            _auto_process = None
-        _cleanup_process(proc)
+            session = _auto_session
+            _auto_session = None
+        if session is None:
+            return jsonify({"status": "not_running"})
+        session.stop()
         return jsonify({"status": "stopped"})
 
     @app.post("/api/auto/pause")
     def auto_pause():
         with _auto_lock:
-            if _auto_process is None:
-                return jsonify({"status": "not_running"})
-            try:
-                _auto_process.stdin.write('{"command":"pause"}\n')
-                _auto_process.stdin.flush()
-            except OSError:
-                return jsonify({"status": "error", "error": "stdin процесса закрыт."})
+            session = _auto_session
+        if session is None:
+            return jsonify({"status": "not_running"})
+        if not session.send_command("pause"):
+            return jsonify({"status": "error", "error": "stdin процесса закрыт."})
         return jsonify({"status": "paused"})
 
     @app.post("/api/auto/resume")
     def auto_resume():
         with _auto_lock:
-            if _auto_process is None:
-                return jsonify({"status": "not_running"})
-            try:
-                _auto_process.stdin.write('{"command":"resume"}\n')
-                _auto_process.stdin.flush()
-            except OSError:
-                return jsonify({"status": "error", "error": "stdin процесса закрыт."})
+            session = _auto_session
+        if session is None:
+            return jsonify({"status": "not_running"})
+        if not session.send_command("resume"):
+            return jsonify({"status": "error", "error": "stdin процесса закрыт."})
         return jsonify({"status": "resumed"})
 
     @app.post("/api/telegram/test")
